@@ -5,12 +5,12 @@ Hook it to a tree or to another car, and reel the rope in or out.
 
 | Key | Does |
 | --- | --- |
-| K, at the front or rear of a car, or driving it (front) | Takes the hook in your hand |
-| K, with the hook, by a car | Hooks it to the nearest point: front, rear, a corner or a side. A dot shows which |
-| K, with the hook, anywhere else | Hooks it right there: stand against a tree, post or rock |
+| B, at the front or rear of a car, or driving it (front) | Takes the hook in your hand |
+| B, with the hook, by a car | Hooks it to the nearest point: front, rear, a corner or a side. A dot shows which |
+| B, with the hook, anywhere else | Hooks it right there: stand against a tree, post or rock |
 | Page Up | Reels in while held |
 | Page Down | Lets rope out while held |
-| K twice | Unhooks. Also for someone else's hook: on the car you drive, or beside you |
+| B twice | Unhooks. Also for someone else's hook: on the car you drive, or beside you |
 
 Holding needs a client with `Commands.held` (gta6-ugc-mp N321). On an older one,
 and for `/winchin` and `/winchout` typed, press or type once to start and again

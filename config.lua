@@ -1,6 +1,6 @@
 -- What owners may want to change. Both sides read it.
 CONFIG = {
-    hookKey = "K",         -- take the hook, hook it, unhook it (twice)
+    hookKey = "B",         -- take the hook, hook it, unhook it (twice)
     inKey = "PAGEUP",      -- reel in while held
     outKey = "PAGEDOWN",   -- let rope out while held
 

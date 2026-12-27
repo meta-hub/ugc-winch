@@ -1,5 +1,5 @@
 [resource]
-description = "Winch: take the hook from a car's front or rear (K), hook it to a tree or to a point on another car, and reel the rope in or out (Page Up, Page Down). Needs a gta6-ugc-mp client with Vehicles.nearby and Vehicles.driver."
+description = "Winch: take the hook from a car's front or rear (B), hook it to a tree or to a point on another car, and reel the rope in or out (Page Up, Page Down). Needs a gta6-ugc-mp client with Vehicles.nearby and Vehicles.driver."
 version = "0.1.0"
 
 [scripts]
