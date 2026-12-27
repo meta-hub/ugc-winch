@@ -63,7 +63,7 @@ local function boot(id, noPrompts)
             g.shown = g.shown + 1
             local c = joaat(control)
             assert(#text <= 7, "a word")
-            g.prompts[g.shown] = { text = text, control = c, hold = o.hold }
+            g.prompts[g.shown] = { text = text, control = c, hold = o.hold, always = o.always }
             return g.shown
         end,
         held = function(p) assert(g.prompts[p]); return false end,
@@ -72,6 +72,7 @@ local function boot(id, noPrompts)
             assert(p.hold)
             return g.full == p.control
         end,
+        hidden = function(p) return not assert(g.prompts[p]).always and g.hides or nil end,
         delete = function(p) assert(g.prompts[p]); g.prompts[p] = nil end,
     }
     -- The prompts shown, in order: "Hook, hold Cancel, R Release".
@@ -389,6 +390,22 @@ cars[20] = nil
 run(12000)
 check(a.said[#a.said]:find("car is gone") and count(a.prompts) == 0, "a winch whose car is gone goes too")
 
+-- A game that hides its prompts, at a car the player was never seen to drive.
+games, cars, peds, ORDER = {}, {}, {}, {}
+server.handlers["player:dropped"]({ source = 0 }, 1)
+server.handlers["player:dropped"]({ source = 0 }, 2)
+a = boot(1)
+a.hides = 7
+add(24, 0, 0)
+walk(a, 0, 3)
+run(900)
+check(a.says() == "Winch" and not a.prompts[a.shown].always, "any car nobody drives offers its winch")
+run(3000)
+check(a.says() == "Winch" and a.prompts[a.shown].always and a.shown == 2, "hidden, the prompt is made once more, to show regardless")
+tap(a)
+run(500)
+check(a.says() == "hold Cancel" and a.shown == 3, "and so are the next, from the start")
+
 -- A game that shows no prompts: told once, and the commands still work.
 games, cars, peds, ORDER = {}, {}, {}, {}
 server.handlers["player:dropped"]({ source = 0 }, 1)
@@ -400,7 +417,15 @@ run(1000)
 a.seat, car.driver = nil, nil
 walk(a, 0, 3)
 run(3000)
-check(#a.said == 1 and a.said[1]:find("/winch,") and a.warned == 1, "without prompts, the commands are told of once")
+check(#a.said == 1 and a.said[1]:find("/winch,") and a.warned == 1, "without prompts, the keys and commands are told of once")
+tap(a)
+run(100)
+check(count(a.ropes) == 1, "and its keys work all the same")
+a.down = E
+run(1700)
+a.down = nil
+run(1000)
+check(count(a.ropes) == 0 and #a.said == 1, "a hold too")
 a.commands.winch()
 tree(a, 4)
 run(600)

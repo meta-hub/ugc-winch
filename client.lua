@@ -35,7 +35,7 @@ local power = CONFIG.strongest
 local ropes = {}          -- owner -> { id, key, length }: the game's ropes, ours to show
 local CARS = 2            -- the same for vehicles only
 local look = { kind = CONFIG.ropeKind, thickness = CONFIG.ropeThickness, longest = 200 }
-local offered             -- { car, point }: the winch of our own car the player stands at
+local offered             -- { car, point }: the winch the player stands at, of a car nobody drives
 
 -- live = { car, hookCar: handles; dist, speed: of the ends; pulling; ... }
 
@@ -446,8 +446,10 @@ local TAP = 300           -- ms: E let go sooner was a tap, held longer a hold
 local HOLD = 1500         -- ms E is held for a hold at the most, however the game fills it
 local KEY = { tap = E, hold = E, pull = E, release = R }
 local ORDER = { "tap", "hold", "pull", "release" }
-local prompts = {}        -- one of ORDER -> { id, text, use }
-local prompting = true    -- false once the game wouldn't show one
+local HIDDEN = 1000       -- ms the game may hide a prompt before it is made to show it
+local prompts = {}        -- one of ORDER -> { id: nil where the game makes none, text, use }
+local prompting = true    -- false once the game wouldn't make one
+local always = false      -- true once the game hid one: they are shown regardless
 local since               -- when E went down, or nil
 local eaten = true        -- E has done its thing: nothing more until it is let go
 
@@ -480,27 +482,55 @@ local function wanted(on)
     return {}
 end
 
+-- Logs whether the game shows a prompt. One it hides for a while is made anew,
+-- to be shown regardless.
+local function watch(name, p, now)
+    if not p.id or now - p.since < 100 then
+        return -- new: the game looks at it next frame
+    end
+    local why = Prompts.hidden(p.id)
+    if why ~= p.why or not p.seen then
+        p.seen, p.why = true, why
+        Log.info(("winch: prompt %s: %s"):format(p.text, why and "hidden by the game, reason " .. why or "shown"))
+    end
+    if why and not always and now - p.since > HIDDEN then
+        always = true
+        Log.info("winch: prompts are shown regardless from here on")
+    end
+    if always and not p.always and why then
+        Prompts.delete(p.id)
+        local ok, id = pcall(Prompts.create, p.text, KEY[name], { hold = name == "hold", always = true })
+        p.id, p.always, p.since, p.seen = ok and id or nil, true, now, false
+    end
+end
+
 -- Shows what is wanted, and no more.
-local function prompt(want)
+local function prompt(want, now)
     for _, name in ipairs(ORDER) do
         local p, to = prompts[name], want[name]
         if p and (not to or p.text ~= to.text) then
-            Prompts.delete(p.id)
+            if p.id then
+                Prompts.delete(p.id)
+            end
             p, prompts[name] = nil, nil
         end
-        if to and not p and prompting then
-            local ok, id = pcall(Prompts.create, to.text, KEY[name], { hold = name == "hold" })
-            if not ok then
-                prompting = false
-                Log.warn("winch: no prompts, so its commands only: " .. tostring(id))
-                return say("The winch's prompts can't be shown here: type /winch, /winchin and /winchout.")
-            end
-            p = { id = id, text = to.text }
+        if to and not p then
+            p = { text = to.text, since = now }
             prompts[name] = p
-            Log.info("winch: prompt " .. to.text)
+            if prompting then
+                local ok, id = pcall(Prompts.create, to.text, KEY[name], { hold = name == "hold", always = always })
+                p.id = ok and id or nil
+                if not ok then
+                    -- The keys work all the same.
+                    prompting = false
+                    Log.warn("winch: no prompts: " .. tostring(id))
+                    say("The winch's prompts can't be shown here. Its keys are E and R, or type /winch, /winchin and /winchout.")
+                end
+            end
         end
         if p then
             p.use = to.use
+            watch(name, p, now)
         end
     end
 end
@@ -524,7 +554,7 @@ local function down(input, prompt)
         end
         yes[#yes + 1] = is and how[1] or nil
     end
-    yes[#yes + 1] = prompt and Prompts.held(prompt.id) and "prompt" or nil
+    yes[#yes + 1] = prompt.id and Prompts.held(prompt.id) and "prompt" or nil
     local said = table.concat(yes, ", ")
     if said ~= (answered[input] or "") then
         answered[input] = said
@@ -556,7 +586,7 @@ local function keys(now)
         elseif not eaten then
             since = since or now
             local use = tap and not hold and not pull and tap.use
-                or hold and (Prompts.used(hold.id) or now - since >= HOLD) and hold.use
+                or hold and (hold.id and Prompts.used(hold.id) or now - since >= HOLD) and hold.use
             if use then
                 eaten = true
                 Log.info("winch: used " .. (hold or tap).text)
@@ -767,10 +797,10 @@ local function tick(now)
                 w.live.hookCar = find(w.hook.car, w.live.hookCar, cars)
             end
         end
-        offered = there(ped()) and not seatedIn() and winchHere(cars, function(c) return ours[c] end) or nil
+        offered = there(ped()) and not seatedIn() and winchHere(cars, function() return true end) or nil
     end
     if not there(ped()) then
-        prompt({})
+        prompt({}, now)
         return clear({})
     end
     local at, shown = where(ped()), {}
@@ -812,7 +842,7 @@ local function tick(now)
     local w = mine()
     local on = w and w.hook.kind == "hand" and not seatedIn() and aim(w) or nil
     mark(on)
-    prompt(wanted(on))
+    prompt(wanted(on), now)
 end
 
 -- From the server ----------------------------------------------------------------------------

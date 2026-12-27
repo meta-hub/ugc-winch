@@ -7,7 +7,7 @@ The keys are the game's own prompts. On a controller E is the D-pad's right, R i
 
 | Prompt | Key | When |
 | --- | --- | --- |
-| Winch | E | On foot, at the front or rear of the car you last drove: takes the hook |
+| Winch | E | On foot, at the front or rear of any car nobody is driving: takes the hook |
 | Hook | E | With the hook, for exactly where you look: a spot on a car, a tree, a rock. A dot marks it when it is in reach (3.5 m) |
 | Cancel | Hold E | With the hook: puts it away |
 | Pull | Hold E | Once hooked, on foot or in a car: reels in while held |
@@ -15,7 +15,7 @@ The keys are the game's own prompts. On a controller E is the D-pad's right, R i
 | Unhook | E | On foot at either end of the rope, or at someone else's hook. Hold E in a car someone hooked |
 
 The hook can't be taken from inside a car. Typed, `/winch` takes, hooks and
-unhooks (at any car, not only yours), and `/winchin` and `/winchout` run until
+unhooks, and `/winchin` and `/winchout` run until
 typed again.
 
 `/winchoff` puts your winch away. A player has one winch at a time. The rope
