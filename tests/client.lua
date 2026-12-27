@@ -35,7 +35,10 @@ local function boot(id, noPrompts)
         driver = function(c) local d = cars[c].driver; if d ~= id then return d end end,
     }
     env.ENTITY = {
-        DoesEntityExist = function(e) return cars[e] ~= nil or peds[e] ~= nil end,
+        DoesEntityExist = function(e) -- as the engine: asking about one that is gone is an error
+            if cars[e] == nil and peds[e] == nil then error("handle " .. e .. " refers to an entity that no longer exists") end
+            return true
+        end,
         GetEntityCoords = function(e) return add(pos(e), { x = 0, y = 0, z = 0 }) end,
         GetEntityModel = function(e) return cars[e].model end,
         GetOffsetFromEntityInWorldCoords = function(e, o) return add(pos(e), turned(e, o)) end,
@@ -257,6 +260,14 @@ check(a.says() == "Winch", "0.9 m from the bumper it shows, though the wheels sa
 walk(a, 0, 3.7)
 run(300)
 check(count(a.prompts) == 0, "and it goes at once when the player steps away")
+local spare = add(11, 0, 9, 1)
+spare.driver = nil
+walk(a, 0, 11.9)
+run(1000)
+check(a.says() == "Winch", "another car's winch is offered")
+cars[11] = nil
+run(1000)
+check(count(a.prompts) == 0, "a car the game takes away is forgotten")
 walk(a, 0, 3)
 run(1000)
 check(a.says() == "Winch" and clock - a.own[E] <= STEP, "at the winch of our car its prompt shows, the key is its own")

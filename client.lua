@@ -53,7 +53,12 @@ local function apart(a, b)
 end
 
 local function there(e)
-    return e ~= nil and e ~= 0 and ENTITY.DoesEntityExist(e)
+    if e == nil or e == 0 then
+        return false
+    end
+    -- Asking about one the game has taken away is an error, not a no.
+    local ok, yes = pcall(ENTITY.DoesEntityExist, e)
+    return ok and yes == true
 end
 
 local function where(e)
