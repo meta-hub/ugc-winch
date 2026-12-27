@@ -1,0 +1,638 @@
+-- The half of Winch in the player's game: taking the hook, hooking it, the
+-- motor, the pull, and drawing the rope.
+--
+-- The pull is ours, not the game's: its rope natives take a script struct the
+-- client doesn't let resources pass. Every game works out the pull of every
+-- winch from where it sees both ends, and pushes only the cars it runs: the
+-- one its player drives, or an empty one they were last to drive. Core shares
+-- those cars' movement as always, so both cars move for everyone.
+
+local DRIVER = -1
+local IMPULSE = 1         -- APPLY_FORCE_TO_ENTITY: a change of speed, not a force over time
+local SCAN_EVERY = 500    -- ms between looks for the cars of winches
+local TELL_EVERY = 5000   -- ms between telling everyone where the cars are now
+local LENGTH_EVERY = 100  -- ms between lengths sent while the motor runs
+local TWICE = 2000        -- ms to press again to unhook
+local LOST = 10000        -- ms our own car can't be found before the winch goes
+local SAME = 4            -- metres an empty car may be from where it was said to be
+local MOST_DT = 0.1       -- seconds: a longer frame pulls no harder than this
+local JUMP = 30           -- m/s: ends parting faster were moved, not pulled
+local DRAWN = 100         -- metres from the player a rope is drawn
+local BITS = 14           -- pieces a rope is drawn in
+local OVERHANG = 0.8      -- metres from an axle to the bumper, where no bone says
+local BUMPER_UP = 0.15    -- metres from the wheels' middles up to the hook
+local ORDINARY = 1800     -- kg, when a car's mass can't be read
+
+local me                  -- our player id, from the server
+local winches = {}        -- owner -> winch as the server says it, with `live` (ours, below)
+local motor = 0           -- 1 in, -1 out, 0 off
+local ours, theirs = {}, {} -- empty cars we, or someone else, last drove: handle -> true
+local power = CONFIG.strongest
+local asked               -- when and for whose hook unhooking was first pressed
+
+-- live = { car, hookCar: handles; dist, speed: of the ends; pulling; ... }
+
+local function ped()
+    return PLAYER.PlayerPedId()
+end
+
+local function v3(x, y, z)
+    return { x = x, y = y, z = z }
+end
+
+local function apart(a, b)
+    return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + (a.z - b.z) ^ 2)
+end
+
+local function there(e)
+    return e ~= nil and e ~= 0 and ENTITY.DoesEntityExist(e)
+end
+
+local function where(e)
+    return ENTITY.GetEntityCoords(e, true)
+end
+
+local function onCar(car, at)
+    return ENTITY.GetOffsetFromEntityInWorldCoords(car, v3(at.x, at.y, at.z))
+end
+
+local function hand(p)
+    return ENTITY.GetOffsetFromEntityInWorldCoords(p, v3(0.2, 0.45, 0.0))
+end
+
+-- The page ------------------------------------------------------------------------------
+
+local opened = false
+
+local function send(kind, data)
+    if not opened then
+        opened = true
+        UI.open("ui/winch.html")
+    end
+    data.type = kind
+    UI.send(data)
+end
+
+local function say(text)
+    send("said", { text = text })
+    Log.info("winch: " .. text)
+end
+
+-- Cars ----------------------------------------------------------------------------------
+
+local function modelHex(car)
+    return ("0x%016X"):format(ENTITY.GetEntityModel(car))
+end
+
+local function iDrive(car)
+    return VEHICLE.GetPedInVehicleSeat(car, DRIVER) == ped()
+end
+
+local function driverOf(car)
+    if iDrive(car) then
+        return me or 0
+    end
+    return Vehicles.driver(car) or 0
+end
+
+local function refOf(car)
+    local p = where(car)
+    return { driver = driverOf(car), model = modelHex(car), pos = v3(p.x, p.y, p.z) }
+end
+
+local function nearby()
+    local ok, list = pcall(Vehicles.nearby)
+    local out = {}
+    for _, car in ipairs(ok and list or {}) do
+        if there(car) then
+            out[#out + 1] = car
+        end
+    end
+    return out
+end
+
+-- The car here that `ref` speaks of. `was` is what it was found as before.
+local function find(ref, was, cars)
+    if there(was) and modelHex(was) == ref.model then
+        return was
+    end
+    local best, bestD
+    for _, car in ipairs(cars) do
+        if modelHex(car) == ref.model then
+            local driver, d = driverOf(car), apart(where(car), ref.pos)
+            if ref.driver ~= 0 and driver == ref.driver then
+                return car
+            elseif d < SAME and (not bestD or d < bestD) then
+                best, bestD = car, d
+            end
+        end
+    end
+    return best
+end
+
+-- Whether this game runs `car`, so that pushing it moves it for everyone. An
+-- empty car stays with the game of its last driver; one nobody was seen to
+-- drive is taken as the winch owner's.
+local function runs(car, owner)
+    if iDrive(car) then
+        return true
+    end
+    if Vehicles.driver(car) then
+        return false
+    end
+    return ours[car] == true or (owner == me and not theirs[car])
+end
+
+local function noteDrivers(cars)
+    local keep = {}
+    for _, car in ipairs(cars) do
+        keep[car] = true
+        if iDrive(car) then
+            ours[car], theirs[car] = true, nil
+        elseif Vehicles.driver(car) then
+            ours[car], theirs[car] = nil, true
+        end
+    end
+    for _, set in ipairs({ ours, theirs }) do
+        for car in pairs(set) do
+            if not keep[car] and not there(car) then
+                set[car] = nil
+            end
+        end
+    end
+end
+
+local function massOf(car)
+    local ok, m = pcall(ENTITY.N_0xA558E927B96DD88C, car) -- _GET_ENTITY_MASS
+    return ok and type(m) == "number" and m > 50 and m < 1e6 and m or ORDINARY
+end
+
+-- Where a bone is in the car's frame, or nil if the car has none of that name.
+local function bone(car, name)
+    local hash = Hash.joaat(name)
+    local i = ENTITY.GetEntityBoneIndexByName(car, hash >= 0x80000000 and hash - 0x100000000 or hash)
+    if type(i) == "number" and i >= 0 then
+        local at = ENTITY.GetWorldPositionOfEntityBone(car, i)
+        local p = ENTITY.GetOffsetFromEntityGivenWorldCoords(car, v3(at.x, at.y, at.z))
+        if math.abs(p.x) < 5 and math.abs(p.y) < 15 and math.abs(p.z) < 5 then
+            return p
+        end
+    end
+end
+
+-- A model's points, worked out once from its wheels: the box of a model takes
+-- a 64-bit key, which the client's GET_MODEL_DIMENSIONS doesn't yet.
+local points = {}         -- model -> Rope.points
+
+local function pointsOf(car)
+    local model = ENTITY.GetEntityModel(car)
+    if points[model] then
+        return points[model]
+    end
+    local size = { side = 0.85, front = 2.2, rear = -2.2, z = 0.0 } -- an ordinary car
+    local ok, why = pcall(function()
+        local front = bone(car, "wheel_lf") or bone(car, "wheel_rf")
+        local rear = bone(car, "wheel_lr") or bone(car, "wheel_rr")
+        if front and rear and front.y - rear.y > 0.5 then
+            size.side = math.max(math.abs(front.x), 0.2)
+            size.z = (front.z + rear.z) / 2 + BUMPER_UP
+            local nose, tail = bone(car, "bumper_f"), bone(car, "bumper_r")
+            size.front = math.max(front.y + OVERHANG, nose and nose.y or -99)
+            size.rear = math.min(rear.y - OVERHANG, tail and tail.y or 99)
+        end
+    end)
+    if not ok then
+        Log.warn("winch: a car's bones can't be read: " .. tostring(why))
+    end
+    points[model] = Rope.points(size)
+    if CONFIG.testing then
+        Log.info(("winch: %s: front %.2f, rear %.2f, side %.2f, height %.2f"):format(modelHex(car), size.front, size.rear, size.side, size.z))
+    end
+    return points[model]
+end
+
+-- The nearest of the cars' points within `reach` of `from`, or nil.
+local function nearestPoint(cars, from, reach, wanted)
+    local best
+    for _, car in ipairs(cars) do
+        if apart(where(car), from) < reach + 12 then
+            for _, p in ipairs(pointsOf(car)) do
+                local d = apart(onCar(car, p), from)
+                if d < reach and (not best or d < best.d) and wanted(car, p) then
+                    best = { car = car, point = p, d = d }
+                end
+            end
+        end
+    end
+    return best
+end
+
+-- The winch -------------------------------------------------------------------------------
+
+local function mine()
+    return me and winches[me]
+end
+
+-- Both ends of a winch in the world, or nil while either can't be found.
+local function ends(owner, w)
+    local live = w.live
+    if not there(live.car) then
+        return nil
+    end
+    local a, b = onCar(live.car, w.at), nil
+    if w.hook.kind == "world" then
+        b = w.hook.pos
+    elseif w.hook.kind == "car" then
+        b = there(live.hookCar) and onCar(live.hookCar, w.hook.at) or nil
+    elseif owner == me then
+        b = hand(ped())
+    end
+    return a, b
+end
+
+local function tell(w)
+    local hook = { kind = w.hook.kind, pos = w.hook.pos, at = w.hook.at }
+    w.car = there(w.live.car) and refOf(w.live.car) or w.car
+    if w.hook.kind == "car" then
+        w.hook.car = there(w.live.hookCar) and refOf(w.live.hookCar) or w.hook.car
+        hook.car = w.hook.car
+    end
+    w.live.told = Timer.now()
+    Net.toServer("winch:set", { car = w.car, at = w.at, hook = hook, length = w.length })
+end
+
+local function off(owner, why)
+    motor = owner == me and 0 or motor
+    winches[owner] = nil
+    Net.toServer("winch:off", owner, why or "off")
+end
+
+local function seatedIn()
+    local p = ped()
+    if PED.IsPedInAnyVehicle(p, false, false, false) then
+        return PED.GetVehiclePedIsUsing(p, false)
+    end
+end
+
+local function takeHook()
+    local seat = seatedIn()
+    local car, point
+    if seat then
+        if iDrive(seat) then
+            car, point = seat, pointsOf(seat)[1]
+        end
+    else
+        local near = nearestPoint(nearby(), where(ped()), CONFIG.winchReach, function(c, p)
+            return p.winch and not Vehicles.driver(c)
+        end)
+        if near then
+            car, point = near.car, near.point
+        end
+    end
+    if not car then
+        return say("Stand at the front or rear of your car to take its winch hook.")
+    end
+    local w = {
+        car = refOf(car), at = v3(point.x, point.y, point.z), hook = { kind = "hand" },
+        length = CONFIG.shortest, live = { car = car },
+    }
+    winches[me] = w
+    motor = 0
+    tell(w)
+    say(("Hook taken from the %s. Walk to a tree or a car and press %s."):format(point.name, CONFIG.hookKey))
+end
+
+-- What the hook in hand would go on: a point on a car, or whatever is here.
+local function target(w)
+    local h = hand(ped())
+    local near = nearestPoint(nearby(), h, CONFIG.hookReach, function(c) return c ~= w.live.car end)
+    return near, h
+end
+
+local function hookUp(w)
+    if seatedIn() then
+        return say("Get out to hook the rope to something.")
+    end
+    local near, h = target(w)
+    if near then
+        w.hook = { kind = "car", car = refOf(near.car), at = v3(near.point.x, near.point.y, near.point.z) }
+        w.live.hookCar = near.car
+    else
+        w.hook = { kind = "world", pos = v3(h.x, h.y, h.z) }
+    end
+    local a, b = ends(me, w)
+    w.live.dist, w.live.speed, w.live.now = nil, 0, 0
+    w.length = math.max(CONFIG.shortest, math.min(CONFIG.longest, (a and b and apart(a, b) or CONFIG.longest) + 0.2))
+    tell(w)
+    say(near and ("Hooked to the car's %s."):format(near.point.name) or "Hooked here.")
+end
+
+-- Whose hook the player could let go: their own, one on the car they drive,
+-- or one within reach.
+local function toUnhook()
+    if mine() then
+        return me
+    end
+    local seat, at = seatedIn(), where(ped())
+    for owner, w in pairs(winches) do
+        if w.hook.kind ~= "hand" then
+            local _, b = ends(owner, w)
+            if (seat and seat == w.live.hookCar and iDrive(seat))
+                or (not seat and b and apart(b, at) < CONFIG.unhookReach) then
+                return owner
+            end
+        end
+    end
+end
+
+local function press()
+    if not me then
+        return
+    end
+    local w = mine()
+    if w and w.hook.kind == "hand" then
+        return hookUp(w)
+    end
+    local owner = toUnhook()
+    if not owner then
+        return takeHook()
+    end
+    local now = Timer.now()
+    if asked and asked.owner == owner and now - asked.at < TWICE then
+        asked = nil
+        off(owner)
+        return say("Unhooked.")
+    end
+    asked = { owner = owner, at = now }
+    say(("Press %s again to unhook."):format(CONFIG.hookKey))
+end
+
+local function run(way)
+    local w = mine()
+    if not w or w.hook.kind == "hand" then
+        return say("Hook the winch to something first.")
+    end
+    motor = motor == way and 0 or way
+    if motor == 0 then
+        Net.toServer("winch:length", w.length)
+    end
+end
+
+Commands.register { name = "winch", help = "Take the winch's hook, hook it to something, or unhook it", key = CONFIG.hookKey, run = press }
+Commands.register { name = "winchin", help = "Start or stop reeling the winch in", key = CONFIG.inKey, run = function() run(1) end }
+Commands.register { name = "winchout", help = "Start or stop letting rope out", key = CONFIG.outKey, run = function() run(-1) end }
+Commands.register {
+    name = "winchoff",
+    help = "Put your winch away",
+    run = function()
+        if mine() then
+            off(me)
+            say("Winch put away.")
+        end
+    end,
+}
+if CONFIG.testing then
+    Commands.register {
+        name = "winchpower",
+        help = "Test: how hard your game pulls, 1 to 60",
+        params = { { name = "power", type = "number" } },
+        run = function(_, args)
+            power = math.max(1, math.min(60, args.power))
+            say(("Pull set to %.0f."):format(power))
+        end,
+    }
+end
+
+-- Each frame -------------------------------------------------------------------------------
+
+local function push(car, at, from, to, dv)
+    local d = apart(from, to)
+    if d < 0.05 then
+        return
+    end
+    local k = dv / d
+    ENTITY.ApplyForceToEntity(car, IMPULSE, v3((to.x - from.x) * k, (to.y - from.y) * k, (to.z - from.z) * k),
+        v3(at.x, at.y, at.z), 0, false, true, true, false, true)
+end
+
+-- Pulls one winch's cars together, those this game runs.
+local function pull(owner, w, a, b, dt, now)
+    local live = w.live
+    local d = apart(a, b)
+    if live.dist and dt > 0 then
+        local speed = (d - live.dist) / dt
+        speed = math.abs(speed) > JUMP and 0 or speed
+        live.speed, live.now = ((live.speed or 0) + speed) / 2, speed
+    end
+    live.dist = d
+    local hooked = w.hook.kind == "car" and live.hookCar or nil
+    local mass, other = massOf(live.car), hooked and massOf(hooked) or nil
+    -- The rope brings the ends together with what the winch's force does to both.
+    local strongest = power / Rope.share(mass, other)
+    if owner == me and motor ~= 0 then
+        local was = w.length
+        w.length = Rope.reel(w.length, motor, dt, d, strongest)
+        if (w.length <= CONFIG.shortest and motor > 0) or (w.length >= CONFIG.longest and motor < 0) then
+            motor = 0
+            live.sent = nil
+        end
+        if w.length ~= was and now - (live.sent or -LENGTH_EVERY) >= LENGTH_EVERY then
+            live.sent = now
+            Net.toServer("winch:length", w.length)
+        end
+    end
+    local stretch = d - w.length
+    local acc = Rope.pull(stretch, live.speed or 0, live.now or 0, strongest)
+    live.load = acc / strongest
+    if owner == me then
+        live.over = stretch > CONFIG.snap and (live.over or now) or nil
+        if live.over and now - live.over > CONFIG.snapAfter then
+            off(me, "snapped")
+            return say("The rope snapped.")
+        end
+    end
+    if acc <= 0 or dt <= 0 then
+        return
+    end
+    local pushed = {}
+    if runs(live.car, owner) then
+        PHYSICS.ActivatePhysics(live.car)
+        push(live.car, w.at, a, b, acc * dt * Rope.share(mass, other))
+        pushed[1] = "winch car"
+    end
+    if hooked and runs(hooked, owner) then
+        PHYSICS.ActivatePhysics(hooked)
+        push(hooked, w.hook.at, b, a, acc * dt * Rope.share(other, mass))
+        pushed[#pushed + 1] = "hooked car"
+    end
+    if CONFIG.testing and #pushed > 0 and now - (live.logged or -1000) >= 1000 then
+        live.logged = now
+        Log.info(("winch: pulling %s: rope %.2f m, ends %.2f m apart, parting %.2f m/s, pull %.1f, masses %.0f and %s"):format(
+            table.concat(pushed, " and "), w.length, d, live.speed or 0, acc, mass, other and ("%.0f"):format(other) or "fixed"))
+    end
+end
+
+-- A rope as points on the screen, in runs broken where it is out of view:
+-- { x, y, metres from the camera }.
+local function drawn(w, a, b, cam)
+    local sag = w.hook.kind == "hand" and 0.1 or Rope.sag(w.length, apart(a, b))
+    local runsOf, run = {}, nil
+    for i = 0, BITS do
+        local t = i / BITS
+        local p = v3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t - sag * 4 * t * (1 - t))
+        local seen, x, y = GRAPHICS.GetScreenCoordFromWorldCoord(p)
+        if seen then
+            if not run then
+                run = {}
+                runsOf[#runsOf + 1] = run
+            end
+            run[#run + 1] = { x, y, apart(p, cam) }
+        else
+            run = nil
+        end
+    end
+    return runsOf
+end
+
+local showing = false
+
+local function show(ropes)
+    local w = mine()
+    local hud, dot
+    if w and w.hook.kind == "hand" then
+        local near = not seatedIn() and target(w) or nil
+        hud = { hand = true, key = CONFIG.hookKey, on = near and ("the car's " .. near.point.name) or "a tree, post or rock here" }
+        if near then
+            local seen, x, y = GRAPHICS.GetScreenCoordFromWorldCoord(onCar(near.car, near.point))
+            dot = seen and { x, y } or nil
+        end
+    elseif w then
+        hud = {
+            length = w.length, motor = motor, load = w.live.load or 0,
+            inKey = CONFIG.inKey, outKey = CONFIG.outKey, key = CONFIG.hookKey,
+        }
+    end
+    if #ropes > 0 or hud or showing then
+        send("frame", { ropes = ropes, hud = hud or false, dot = dot or false })
+    end
+    showing = #ropes > 0 or hud ~= nil
+end
+
+local scanned, last = -SCAN_EVERY, nil
+
+local function tick(now)
+    local dt = math.min(MOST_DT, (now - (last or now)) / 1000)
+    last = now
+    if now - scanned >= SCAN_EVERY then
+        scanned = now
+        local cars = nearby()
+        noteDrivers(cars)
+        for _, w in pairs(winches) do
+            w.live.car = find(w.car, w.live.car, cars)
+            if w.hook.kind == "car" then
+                w.live.hookCar = find(w.hook.car, w.live.hookCar, cars)
+            end
+        end
+    end
+    if not next(winches) and not showing or not there(ped()) then
+        return
+    end
+    local at, cam, ropes = where(ped()), CAM.GetGameplayCamCoord(), {}
+    local list = {}
+    for owner, w in pairs(winches) do
+        list[#list + 1] = { owner, w }
+    end
+    for _, it in ipairs(list) do
+        local owner, w = it[1], it[2]
+        local a, b = ends(owner, w)
+        if owner == me then
+            if a then
+                w.live.found = now
+                if now - (w.live.told or 0) >= TELL_EVERY then
+                    tell(w)
+                end
+            elseif now - (w.live.found or now) > LOST then
+                off(me)
+                say("The winch's car is gone.")
+            end
+            w.live.found = w.live.found or now
+        end
+        if a and b then
+            if w.hook.kind ~= "hand" then
+                pull(owner, w, a, b, dt, now)
+            elseif apart(a, b) > CONFIG.longest then
+                off(me)
+                say("The rope is too short: the hook slipped from your hand.")
+            end
+            if winches[owner] == w and apart(a, at) < DRAWN then
+                ropes[#ropes + 1] = drawn(w, a, b, cam)
+            end
+        else
+            w.live.dist = nil
+        end
+    end
+    show(ropes)
+end
+
+-- From the server ----------------------------------------------------------------------------
+
+local function learn(owner, w)
+    local known = winches[owner]
+    if owner == me and known then
+        return -- ours is newer than what comes back
+    end
+    w.live = known and known.live or {}
+    if known and known.hook.kind ~= w.hook.kind then
+        w.live.hookCar, w.live.dist = nil, nil
+    end
+    winches[owner] = w
+end
+
+Events.on("winch:all", function(_, id, list)
+    me = id
+    for _, it in pairs(list) do
+        if it.owner ~= me then
+            learn(it.owner, it.winch)
+        end
+    end
+end)
+
+Events.on("winch:set", function(_, owner, w)
+    if owner ~= me then
+        learn(owner, w)
+    end
+end)
+
+Events.on("winch:length", function(_, owner, length)
+    if owner ~= me and winches[owner] then
+        winches[owner].length = length
+    end
+end)
+
+Events.on("winch:gone", function(_, owner, why)
+    if owner == me and winches[me] and why == "freed" then
+        motor = 0
+        say("Someone let your hook go.")
+        winches[me] = nil
+    elseif owner ~= me then
+        winches[owner] = nil
+    end
+end)
+
+Events.on("resource:stopping", function()
+    UI.close()
+end)
+
+Thread.spawn(function()
+    Net.toServer("winch:hello")
+    while true do
+        local ok, err = pcall(tick, Timer.now())
+        if not ok then
+            Log.warn("winch: " .. tostring(err))
+            Thread.sleep(1000)
+        end
+        -- Cars are looked at now and then even with no winch about, to know
+        -- who drove what last.
+        Thread.sleep((next(winches) or showing) and 0 or SCAN_EVERY)
+    end
+end)

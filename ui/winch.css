@@ -1,0 +1,10 @@
+html, body { margin: 0; overflow: hidden; background: transparent; font: 15px/1.4 "Segoe UI", sans-serif; color: #fff; }
+canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+#said, #hud { position: fixed; left: 50%; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px; background: rgb(18 16 24 / .78); text-align: center; }
+#said { bottom: 170px; }
+#hud { bottom: 70px; min-width: 260px; }
+#line { font-weight: 600; font-variant-numeric: tabular-nums; }
+#bar { height: 4px; margin: 6px 0; border-radius: 2px; background: rgb(255 255 255 / .2); overflow: hidden; }
+#load { display: block; height: 100%; width: 0; background: #ffb454; }
+#keys { font-size: 13px; opacity: .8; }
+[hidden] { display: none !important; }
