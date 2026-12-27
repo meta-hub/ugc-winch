@@ -7,7 +7,7 @@ local ORDER = {}
 local clock, cars, games, peds = 0, {}, {}, {}
 local STEP = 45           -- ms a tick, as slow as the game's scripts get
 
-local E, R, WHEEL = 101, 102, 103 -- the inputs
+local E, R = 101, 102 -- the inputs
 local function boot(id, noPrompts)
     local g = { id = id, prompts = {}, shown = 0, own = {}, ropes = {}, made = 0, handlers = {}, commands = {}, said = {}, frames = {} }
     local PED = 1000 + id
@@ -20,7 +20,7 @@ local function boot(id, noPrompts)
     end
     local function add(a, b) return { x = a.x + b.x, y = a.y + b.y, z = a.z + b.z } end
     local bones = { wheel_lf = { x = -0.8, y = 1.4, z = -0.3 }, wheel_lr = { x = -0.8, y = -1.4, z = -0.3 } }
-    local function joaat(n) return ({ wheel_lf = 1, wheel_lr = 2, INPUT_SCRIPT_PAD_RIGHT = E, INPUT_SCRIPT_RRIGHT = R, INPUT_CHARACTER_WHEEL = WHEEL })[n] or 0xFFFFFF00 end
+    local function joaat(n) return ({ wheel_lf = 1, wheel_lr = 2, INPUT_SCRIPT_PAD_RIGHT = E, INPUT_SCRIPT_RRIGHT = R })[n] or 0xFFFFFF00 end
     local env = setmetatable({}, { __index = _G })
     env.PLAYER = { PlayerPedId = function() return PED end }
     env.PED = {
@@ -56,7 +56,7 @@ local function boot(id, noPrompts)
     env.CAM = {}
     -- g.down is the input held, g.full one held until full.
     env.PAD = { SetInputExclusive = function(pad, h) assert(pad == 0 and (h == E or h == R)); g.own[h] = clock end,
-        DisableControlAction = function(pad, h, on) assert(pad == 0 and h == WHEEL and on) end }
+        IsControlPressed = function(pad, h) assert(pad == 0 or pad == 2); return h == g.down end }
     env.Prompts = {
         create = function(text, control, o)
             if noPrompts then error("no prompts here") end
@@ -66,7 +66,7 @@ local function boot(id, noPrompts)
             g.prompts[g.shown] = { text = text, control = c, hold = o.hold }
             return g.shown
         end,
-        held = function(p) return assert(g.prompts[p]).control == g.down end,
+        held = function(p) assert(g.prompts[p]); return false end,
         used = function(p)
             p = assert(g.prompts[p])
             assert(p.hold)
@@ -138,7 +138,7 @@ local function boot(id, noPrompts)
         if not (noPrompts and t:find("no prompts")) then error("warned: " .. t) end
         g.warned = (g.warned or 0) + 1
     end }
-    env.Commands = { register = function(c) assert(not c.key); g.commands[c.name] = c.run end }
+    env.Commands = { register = function(c) g.commands[c.name] = c.run end, held = function() return false end }
     env.Events = { on = function(n, f) g.handlers[n] = f end }
     env.Net = { toServer = function(n, ...)
         if n == "winch:length" then g.length = ... elseif n == "winch:set" then g.length = (...).length end

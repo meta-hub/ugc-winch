@@ -309,6 +309,7 @@ local function off(owner, why)
         motor, typed = 0, nil
     end
     winches[owner] = nil
+    Log.info("winch: off, " .. (why or "unhooked"))
     Net.toServer("winch:off", owner, why or "off")
 end
 
@@ -441,7 +442,6 @@ end
 -- pulling has E.
 
 local E, R = "INPUT_SCRIPT_PAD_RIGHT", "INPUT_SCRIPT_RRIGHT"
-local WHEEL = "INPUT_CHARACTER_WHEEL" -- holding E is also the character wheel's
 local TAP = 300           -- ms: E let go sooner was a tap, held longer a hold
 local HOLD = 1500         -- ms E is held for a hold at the most, however the game fills it
 local KEY = { tap = E, hold = E, pull = E, release = R }
@@ -497,11 +497,43 @@ local function prompt(want)
             end
             p = { id = id, text = to.text }
             prompts[name] = p
+            Log.info("winch: prompt " .. to.text)
         end
         if p then
             p.use = to.use
         end
     end
+end
+
+-- PROBE: whether a key is down, asked every way there is, and in the log which
+-- of them answer. Prompts.held only sees the frame of a press, it seems. To
+-- leave with the ones that don't work.
+local ASK = {
+    [E] = { { "pad 0", 0, E }, { "pad 2", 2, E }, { "context", 0, "INPUT_CONTEXT" }, { "key", "winchkeye" } },
+    [R] = { { "pad 0", 0, R }, { "pad 2", 2, R }, { "context", 0, "INPUT_CONTEXT_B" }, { "key", "winchkeyr" } },
+}
+local answered = {}
+local function down(input, prompt)
+    local yes = {}
+    for _, how in ipairs(ASK[input]) do
+        local is
+        if how[3] then
+            is = PAD.IsControlPressed(how[2], Hash.joaat(how[3])) == true
+        else
+            is = Commands.held(how[2])
+        end
+        yes[#yes + 1] = is and how[1] or nil
+    end
+    yes[#yes + 1] = prompt and Prompts.held(prompt.id) and "prompt" or nil
+    local said = table.concat(yes, ", ")
+    if said ~= (answered[input] or "") then
+        answered[input] = said
+        Log.info(("winch: %s: %s"):format(input == E and "E" or "R", said == "" and "up" or said))
+    end
+    return #yes > 0
+end
+for name, key in pairs({ winchkeye = "E", winchkeyr = "R" }) do
+    Commands.register { name = name, help = "The winch's " .. key .. " key (test)", key = key, run = function() end }
 end
 
 -- What the player does with the prompts there are.
@@ -514,11 +546,11 @@ local function keys(now)
     if not any then
         since, eaten = nil, true
     else
-        PAD.DisableControlAction(0, Hash.joaat(WHEEL), true)
-        if not Prompts.held(any.id) then
+        if not down(E, any) then
             local tapped = since and not eaten and now - since <= TAP
             since, eaten = nil, false
             if tapped and tap then
+                Log.info("winch: tapped for " .. tap.text)
                 return tap.use()
             end
         elseif not eaten then
@@ -527,12 +559,13 @@ local function keys(now)
                 or hold and (Prompts.used(hold.id) or now - since >= HOLD) and hold.use
             if use then
                 eaten = true
+                Log.info("winch: used " .. (hold or tap).text)
                 return use()
             end
             way = pull and (not tap or now - since > TAP) and 1 or 0
         end
     end
-    if way == 0 and release and Prompts.held(release.id) then
+    if way == 0 and release and down(R, release) then
         way = -1
     end
     local w = mine()
