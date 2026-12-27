@@ -340,7 +340,17 @@ a.seat, car.driver = nil, nil
 run(100)
 tap(a)
 run(500)
-check(count(a.ropes) == 0, "a tap beside the hook unhooks")
+check(count(a.ropes) == 1 and a.says() == "hold Cancel", "a tap beside the hook takes it back in the hand")
+walk(a, 3, 18)
+tree(a, 19)
+run(100)
+check(a.says() == "Hook, hold Cancel", "ready to hook to something else, far from the car's winch")
+tap(a)
+check(a.says():find("Unhook") and count(a.ropes) == 1, "and there it hooks")
+tap(a)
+fill(a)
+run(500)
+check(count(a.ropes) == 0, "taken back and held, it is put away")
 
 -- Another player's car ----------------------------------------------------------------------
 cars = {}
@@ -450,7 +460,10 @@ run(100)
 check(count(a.ropes) == 1 and a.length, "and hook it")
 a.commands.winch()
 run(100)
-check(count(a.ropes) == 0, "and unhook it")
+check(count(a.ropes) == 1, "and take it back")
+a.commands.winchoff()
+run(100)
+check(count(a.ropes) == 0, "and put it away")
 
 -- With the game's ropes and a ray to aim by --------------------------------------------------------
 games, cars, peds, ORDER = {}, {}, {}, {}
@@ -514,7 +527,10 @@ check(a.made == made and only(a).length < len - 1, "reeled in, the same rope get
 a.down = nil
 a.commands.winch()
 run(500)
-check(not only(a) and not only(b), "unhooked, both ropes go")
+check(only(a).to.bone and not only(b), "unhooked, the rope runs to the hand again, and theirs goes")
+a.commands.winchoff()
+run(500)
+check(not only(a) and not only(b), "put away, both are gone")
 
 a.look = nil
 walk(a, 0, mine.pos.y + 3)

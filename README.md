@@ -12,7 +12,7 @@ The keys are the game's own prompts. On a controller E is the D-pad's right, R i
 | Cancel | Hold E | With the hook: puts it away |
 | Pull | Hold E | Once hooked, on foot or in a car: reels in while held |
 | Release | Hold R | The same, letting rope out |
-| Unhook | E | On foot at either end of the rope, or at someone else's hook. Hold E in a car someone hooked |
+| Unhook | E | On foot at your hook: takes it back in your hand, to hook to something else. At your car's end it puts the winch away. At someone else's hook, or held in a car they hooked, it lets their hook go |
 
 The hook can't be taken from inside a car. Typed, `/winch` takes, hooks and
 unhooks, and `/winchin` and `/winchout` run until

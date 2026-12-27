@@ -441,6 +441,15 @@ local function toUnhook()
     end
 end
 
+-- Our hook comes off what it is on and into the hand, to be put elsewhere.
+local function takeBack(w)
+    motor, typed = 0, nil
+    w.hook = { kind = "hand" }
+    w.live.hookCar, w.live.dist = nil, nil
+    tell(w)
+    Log.info("winch: unhooked, in the hand")
+end
+
 local function press()
     if not me then
         return
@@ -448,6 +457,11 @@ local function press()
     local w = mine()
     if w and w.hook.kind == "hand" then
         return hookUp(w)
+    elseif w and not seatedIn() then
+        local _, b = ends(me, w)
+        if b and apart(b, where(ped())) < CONFIG.unhookReach then
+            return takeBack(w)
+        end
     end
     local owner = toUnhook()
     if owner then
