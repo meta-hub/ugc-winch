@@ -11,6 +11,7 @@
 local DRIVER = -1
 local IMPULSE = 1         -- APPLY_FORCE_TO_ENTITY: a change of speed, not a force over time
 local SCAN_EVERY = 500    -- ms between looks for the cars of winches
+local OFFER_EVERY = 100   -- ms between looks at whether the player is at a bumper
 local TELL_EVERY = 5000   -- ms between telling everyone where the cars are now
 local LENGTH_EVERY = 100  -- ms between lengths sent while the motor runs
 local LOST = 10000        -- ms our own car can't be found before the winch goes
@@ -247,22 +248,50 @@ local function bumper(car, point)
         end
     end)
     if not best then
-        Log.info("winch: no bumper found on the car, its winch is where the wheels say: " .. tostring(ok and "no ray met it" or why))
+        Log.debug("winch: no bumper found on the car, its winch is where the wheels say: " .. tostring(ok and "no ray met it" or why))
         return point
     end
-    Log.info(("winch: bumper at %.2f, %.2f, the wheels said %.2f, %.2f"):format(best.y, best.z, point.y, point.z))
+    Log.debug(("winch: bumper at %.2f, %.2f, the wheels said %.2f, %.2f"):format(best.y, best.z, point.y, point.z))
     return best
 end
 
--- The nearest of the cars' points within `reach` of `from`, or nil.
-local function nearestPoint(cars, from, reach, wanted)
+-- Along the ground, so a high bumper is no further off than a low one.
+local function beside(a, b)
+    return math.abs(a.z - b.z) < 2 and math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) or math.huge
+end
+
+-- The real bumper at a point, looked for again every 2 s: a car changes shape.
+local bumpers = {}        -- car -> point's name -> { at, since }
+
+local function bumperOf(car, point)
+    local now = Timer.now()
+    for c in pairs(bumpers) do
+        if not there(c) then
+            bumpers[c] = nil
+        end
+    end
+    bumpers[car] = bumpers[car] or {}
+    local known = bumpers[car][point.name]
+    if not known or now - known.since >= 2000 then
+        known = { at = bumper(car, point), since = now }
+        bumpers[car][point.name] = known
+    end
+    return known.at
+end
+
+-- The nearest of the cars' bumpers within `reach` of `from`, or nil. The wheels
+-- say which are worth a look; they can be 1 m off the real one.
+local function nearestBumper(cars, from, reach, wanted)
     local best
     for _, car in ipairs(cars) do
-        if apart(where(car), from) < reach + 12 then
+        if there(car) and apart(where(car), from) < reach + 12 and wanted(car) then
             for _, p in ipairs(pointsOf(car)) do
-                local d = apart(onCar(car, p), from)
-                if d < reach and (not best or d < best.d) and wanted(car, p) then
-                    best = { car = car, point = p, d = d }
+                if beside(onCar(car, p), from) < reach + 1.5 then
+                    local at = bumperOf(car, p)
+                    local d = beside(onCar(car, at), from)
+                    if d < reach and (not best or d < best.d) then
+                        best = { car = car, point = at, d = d }
+                    end
                 end
             end
         end
@@ -322,7 +351,7 @@ end
 
 -- The winch nearest to where the player stands, of the cars `wanted`.
 local function winchHere(cars, wanted)
-    return nearestPoint(cars, where(ped()), CONFIG.winchReach, function(c)
+    return nearestBumper(cars, where(ped()), CONFIG.winchReach, function(c)
         return not Vehicles.driver(c) and wanted(c)
     end)
 end
@@ -337,7 +366,6 @@ local function takeHook()
         return say("Stand at the front or rear of your car to take its winch hook.")
     end
     local car, point = near.car, near.point
-    point = bumper(car, point)
     local w = {
         car = refOf(car), at = v3(point.x, point.y, point.z), hook = { kind = "hand" },
         length = CONFIG.shortest, live = { car = car },
@@ -783,6 +811,8 @@ end
 
 local scanned, last = -SCAN_EVERY, nil
 
+local around, looked = {}, -1000 -- the cars of the last scan
+
 local function tick(now)
     local dt = math.min(MOST_DT, (now - (last or now)) / 1000)
     last = now
@@ -790,6 +820,7 @@ local function tick(now)
     if now - scanned >= SCAN_EVERY then
         scanned = now
         local cars = nearby()
+        around = cars
         noteDrivers(cars)
         for _, w in pairs(winches) do
             w.live.car = find(w.car, w.live.car, cars)
@@ -797,7 +828,10 @@ local function tick(now)
                 w.live.hookCar = find(w.hook.car, w.live.hookCar, cars)
             end
         end
-        offered = there(ped()) and not seatedIn() and winchHere(cars, function() return true end) or nil
+    end
+    if now - looked >= OFFER_EVERY then
+        looked = now
+        offered = there(ped()) and not seatedIn() and winchHere(around, function() return true end) or nil
     end
     if not there(ped()) then
         prompt({}, now)

@@ -17,7 +17,7 @@ CONFIG = {
     snap = 3.0,            -- the rope snaps when stretched this far ...
     snapAfter = 1000,      -- ... for this long, ms
 
-    winchReach = 2.5,      -- how near a car's winch the hook can be taken, metres
+    winchReach = 1.0,      -- how near a car's bumper the hook can be taken, metres
     aimReach = 3.5,        -- how far from the player the hook can be put where they look
     unhookReach = 3.0,     -- how near someone else's hook it can be let go
 

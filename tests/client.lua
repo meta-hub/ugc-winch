@@ -136,7 +136,7 @@ local function boot(id, noPrompts)
     end }
     env.Hash = { joaat = joaat }
     env.Timer = { now = function() return clock end }
-    env.Log = { info = function(t) if os.getenv("LOUD") then print(id, t) end end, warn = function(t)
+    env.Log = { debug = function() end, info = function(t) if os.getenv("LOUD") then print(id, t) end end, warn = function(t)
         if not (noPrompts and t:find("no prompts")) then error("warned: " .. t) end
         g.warned = (g.warned or 0) + 1
     end }
@@ -248,6 +248,15 @@ run(1000)
 check(count(a.prompts) == 0, "nor from far away")
 a.commands.winch()
 check(a.said[#a.said]:find("Stand at"), "and typed it says so")
+walk(a, 0, 3.7)
+run(1000)
+check(count(a.prompts) == 0, "nor 1.2 m from the bumper")
+walk(a, 0, 3.4)
+run(1000)
+check(a.says() == "Winch", "0.9 m from the bumper it shows, though the wheels say 1.2")
+walk(a, 0, 3.7)
+run(300)
+check(count(a.prompts) == 0, "and it goes at once when the player steps away")
 walk(a, 0, 3)
 run(1000)
 check(a.says() == "Winch" and clock - a.own[E] <= STEP, "at the winch of our car its prompt shows, the key is its own")

@@ -1,6 +1,6 @@
 [resource]
 description = "Winch: take the hook from a car's front or rear, hook it where you look, on a tree or another car, and reel the rope in or out, with the game's own prompts. Players need Beta 0.1.62 or newer."
-version = "0.4.0"
+version = "0.4.1"
 
 [scripts]
 shared = ["config.lua", "rope.lua"]
