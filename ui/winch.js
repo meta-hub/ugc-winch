@@ -52,7 +52,7 @@ function hud(s) {
   const doing = s.motor > 0 ? "reeling in" : s.motor < 0 ? "letting out" : "holding"
   $("line").textContent = `Winch ${s.length.toFixed(1)} m · ${doing}`
   $("load").style.width = `${Math.round(s.load * 100)}%`
-  $("keys").textContent = `${key(s.inKey)} in · ${key(s.outKey)} out · ${key(s.key)} twice to unhook`
+  $("keys").textContent = `${s.holds ? "Hold " : ""}${key(s.inKey)} in · ${key(s.outKey)} out · ${key(s.key)} twice to unhook`
 }
 
 ugc.onMessage(m => {

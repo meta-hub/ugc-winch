@@ -1,8 +1,8 @@
 -- What owners may want to change. Both sides read it.
 CONFIG = {
     hookKey = "K",         -- take the hook, hook it, unhook it (twice)
-    inKey = "PAGEUP",      -- reel in: press to start, again to stop
-    outKey = "PAGEDOWN",   -- let rope out: the same
+    inKey = "PAGEUP",      -- reel in while held
+    outKey = "PAGEDOWN",   -- let rope out while held
 
     longest = 40,          -- metres of rope
     shortest = 1.5,

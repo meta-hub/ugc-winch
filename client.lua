@@ -26,6 +26,7 @@ local ORDINARY = 1800     -- kg, when a car's mass can't be read
 local me                  -- our player id, from the server
 local winches = {}        -- owner -> winch as the server says it, with `live` (ours, below)
 local motor = 0           -- 1 in, -1 out, 0 off
+local holding             -- the command whose held key runs the motor, or nil
 local ours, theirs = {}, {} -- empty cars we, or someone else, last drove: handle -> true
 local power = CONFIG.strongest
 local asked               -- when and for whose hook unhooking was first pressed
@@ -367,20 +368,34 @@ local function press()
     say(("Press %s again to unhook."):format(CONFIG.hookKey))
 end
 
-local function run(way)
+local function stop()
     local w = mine()
-    if not w or w.hook.kind == "hand" then
-        return say("Hook the winch to something first.")
-    end
-    motor = motor == way and 0 or way
-    if motor == 0 then
+    motor, holding = 0, nil
+    if w then
         Net.toServer("winch:length", w.length)
     end
 end
 
+-- By its key, the motor runs while the key is held. Typed, or on a client
+-- that can't tell a held key (before Commands.held, N321), it runs until the
+-- command comes again.
+local function run(way, command)
+    local w = mine()
+    if not w or w.hook.kind == "hand" then
+        return say("Hook the winch to something first.")
+    end
+    if Commands.held and Commands.held(command) then
+        motor, holding = way, command
+    elseif motor == way then
+        stop()
+    else
+        motor, holding = way, nil
+    end
+end
+
 Commands.register { name = "winch", help = "Take the winch's hook, hook it to something, or unhook it", key = CONFIG.hookKey, run = press }
-Commands.register { name = "winchin", help = "Start or stop reeling the winch in", key = CONFIG.inKey, run = function() run(1) end }
-Commands.register { name = "winchout", help = "Start or stop letting rope out", key = CONFIG.outKey, run = function() run(-1) end }
+Commands.register { name = "winchin", help = "Reel the winch in", key = CONFIG.inKey, run = function() run(1, "winchin") end }
+Commands.register { name = "winchout", help = "Let rope out", key = CONFIG.outKey, run = function() run(-1, "winchout") end }
 Commands.register {
     name = "winchoff",
     help = "Put your winch away",
@@ -509,7 +524,7 @@ local function show(ropes)
     elseif w then
         hud = {
             length = w.length, motor = motor, load = w.live.load or 0,
-            inKey = CONFIG.inKey, outKey = CONFIG.outKey, key = CONFIG.hookKey,
+            holds = Commands.held ~= nil, inKey = CONFIG.inKey, outKey = CONFIG.outKey, key = CONFIG.hookKey,
         }
     end
     if #ropes > 0 or hud or showing then
@@ -523,6 +538,9 @@ local scanned, last = -SCAN_EVERY, nil
 local function tick(now)
     local dt = math.min(MOST_DT, (now - (last or now)) / 1000)
     last = now
+    if holding and not Commands.held(holding) then
+        stop()
+    end
     if now - scanned >= SCAN_EVERY then
         scanned = now
         local cars = nearby()

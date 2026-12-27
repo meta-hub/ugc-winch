@@ -54,7 +54,7 @@ local function boot(id)
     env.Hash = { joaat = joaat }
     env.Timer = { now = function() return clock end }
     env.Log = { info = function(t) if os.getenv("LOUD") then print(id, t) end end, warn = function(t) error("warned: " .. t) end }
-    env.Commands = { register = function(c) g.commands[c.name] = c.run end }
+    env.Commands = { register = function(c) g.commands[c.name] = c.run end, held = function(n) return g.held == n end }
     env.Events = { on = function(n, f) g.handlers[n] = f end }
     env.Net = { toServer = function(n, ...) ORDER[#ORDER + 1] = { id, n, ... } end }
     env.Thread = {
@@ -155,6 +155,23 @@ a.commands.winchout()
 run(2000)
 check(a.frame.hud.length > held + 2, "rope let out")
 a.commands.winchout()
+-- By its key: only while it is held.
+local was = a.frame.hud.length
+a.held = "winchout"
+a.commands.winchout()
+run(1000)
+check(a.frame.hud.length > was + 1, "a held key lets rope out")
+a.held = nil
+run(100)
+was = a.frame.hud.length
+run(1000)
+check(a.frame.hud.length == was and a.frame.hud.motor == 0, "let go, it stops")
+a.held = "winchin"
+a.commands.winchin()
+run(1500)
+a.held = nil
+run(100)
+check(a.frame.hud.length < was - 0.5 and a.frame.hud.motor == 0, "and the same reeling in")
 car.v.y = -6
 car.grip = 0
 run(3000)
