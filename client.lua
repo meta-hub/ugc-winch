@@ -519,8 +519,10 @@ local function watch(name, p, now)
     local why = Prompts.hidden(p.id)
     if why ~= p.why or not p.seen then
         p.seen, p.why = true, why
-        local input = type(p.input) == "string" and p.input or ("0x%08X"):format(p.input)
-        Log.info(("winch: prompt %s on %s: %s"):format(p.text, input, why and "hidden, reason " .. why or "shown"))
+        if why or CONFIG.testing then
+            local input = type(p.input) == "string" and p.input or ("0x%08X"):format(p.input)
+            Log.info(("winch: prompt %s on %s: %s"):format(p.text, input, why and "hidden, reason " .. why or "shown"))
+        end
     end
     local key = KEY[name]
     local input, at = inputOf(key)

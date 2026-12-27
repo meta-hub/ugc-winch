@@ -5,6 +5,7 @@ local dir = arg[1]
 local function check(c, m) if not c then error("FAIL: " .. m, 2) end print("ok  " .. m) end
 local ORDER = {}
 local clock, cars, games, peds = 0, {}, {}, {}
+local TESTING = true      -- with the commands for tuning
 local STEP = 45           -- ms a tick, as slow as the game's scripts get
 
 local E, R = 101, 0xC70BFBB8 -- the inputs
@@ -149,7 +150,13 @@ local function boot(id, noPrompts)
         spawn = function(f) g.co = coroutine.create(f) end,
         sleep = function(ms) g.wake = clock + ms; coroutine.yield() end,
     }
-    for _, f in ipairs({ "config", "rope", "client" }) do assert(loadfile(dir .. "/" .. f .. ".lua", "t", env))() end
+    for _, f in ipairs({ "config", "rope", "client" }) do
+        assert(loadfile(dir .. "/" .. f .. ".lua", "t", env))()
+        if f == "config" then
+            check(env.CONFIG.testing == false, "it ships with testing off")
+            env.CONFIG.testing = TESTING
+        end
+    end
     g.CONFIG = env.CONFIG
     g.wake = 0
     games[id] = g
@@ -528,4 +535,9 @@ check(a.pushedAt.x > 2 and math.abs(a.pushedAt.y) < 0.2, "a car facing east is p
 cars[30] = nil
 run(1000)
 check(not only(a) and not only(b), "no rope hangs on a car that is gone")
+TESTING = false
+games, cars, peds, ORDER = {}, {}, {}, {}
+a = boot(1)
+check(a.commands.winch and not a.commands.winchpower and not a.commands.winchrope, "and then has no commands for tuning")
+
 print("all passed")

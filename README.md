@@ -25,7 +25,7 @@ stronger winch, and between two cars the lighter one moves first.
 `config.lua` has the rope and the strength. With `testing = true` the
 pull is logged once a second and `/winchpower 1-60` changes how hard your own
 game pulls, and `/winchrope wire 16` the kind (wire, rope, thin) and
-thickness in mm of the ropes you see; turn it off on a public server.
+thickness in mm of the ropes you see; leave it off on a public server.
 
 **How it works.** The mod works out the pull and pushes the cars itself. Each
 player's game pushes only the cars it runs, so both cars move for everyone
@@ -34,7 +34,9 @@ through the normal sync.
 The rope you see is the game's own. It is kept just long enough to reach, so
 it hangs and swings but doesn't pull. Each player's game hangs its own.
 
-**Needs** a gta6-ugc-mp client with `Ropes` (N322) and `Prompts` (N323).
+**Needs** player Beta 0.1.62 or newer (`Ropes` and `Prompts`).
+
+It works in the game for one player. Two players haven't tried it together yet.
 
 The winch some trucks have at the rear is the game's own. The mod leaves it alone.
 

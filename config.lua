@@ -21,7 +21,7 @@ CONFIG = {
     aimReach = 3.5,        -- how far from the player the hook can be put where they look
     unhookReach = 3.0,     -- how near someone else's hook it can be let go
 
-    -- While the mod is tuned: logs the pull once a second, and /winchpower
-    -- changes this player's own pull until they leave.
-    testing = true,
+    -- For tuning, not for a public server: logs the pull once a second, and
+    -- /winchpower changes a player's own pull until they leave.
+    testing = false,
 }
