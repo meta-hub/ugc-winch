@@ -6,8 +6,7 @@ Hook it to a tree or to another car, and reel the rope in or out.
 | Key | Does |
 | --- | --- |
 | B, at the front or rear of a car, or driving it (front) | Takes the hook in your hand |
-| B, with the hook, by a car | Hooks it to the nearest point: front, rear, a corner or a side. A dot shows which |
-| B, with the hook, anywhere else | Hooks it right there: stand against a tree, post or rock |
+| B, with the hook | Hooks it exactly where you look: a spot on a car, a tree, a rock. A dot in the middle of the screen says it is in reach (3.5 m) |
 | Page Up | Reels in while held |
 | Page Down | Lets rope out while held |
 | B twice | Unhooks. Also for someone else's hook: on the car you drive, or beside you |
@@ -28,14 +27,21 @@ game pulls; turn it off on a public server.
 player's game pushes only the cars it runs, so both cars move for everyone
 through the normal sync.
 
+The rope you see is the game's own. It is kept just long enough to reach, so
+it hangs and swings but doesn't pull. Each player's game hangs its own.
+
+**Older clients.** Aiming and the game's rope need a client with `Ropes` and a
+callable `GetShapeTestResult` (gta6-ugc-mp N322). Without them the hook goes on
+the nearest corner, end or side of a car, or wherever you stand, and a page
+over the game draws the rope.
+
 **Not there yet.**
 
-- Resources can't read what a raycast hit, so the hook doesn't check that a
-  tree is really there.
-- The rope is drawn on a page over the game: it shows through things in front
-  of it. The game's own ropes need work in the client and ViceHook.
-- Winch points are worked out from a car's wheels. Vehicles without the usual
-  wheels (bikes, boats) get an ordinary car's points.
+- Another player's hook shows a rope only once it is hooked, not while they
+  carry it.
+- A hook on a loose object stays where it was put when the object moves.
+- Winches sit at a car's front and rear as worked out from its wheels.
+  Vehicles without the usual wheels (bikes, boats) get an ordinary car's.
 
 `lua tests/server.lua .` and `lua tests/client.lua .` test both halves against
 a fake game (any Lua 5.4).

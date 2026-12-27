@@ -11,7 +11,7 @@ const list = v => Array.isArray(v) ? v : Object.values(v || {})
 const THICK = 0.035 // metres, a little over a real rope so it can be seen
 let quiet
 
-function draw(ropes, dot) {
+function draw(ropes, dot, aims) {
   const w = canvas.width = innerWidth
   const h = canvas.height = innerHeight
   ctx.lineCap = "round"
@@ -29,6 +29,13 @@ function draw(ropes, dot) {
       }
     }
   }
+  if (aims && !dot) {
+    ctx.strokeStyle = "rgb(255 255 255 / .7)"
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.arc(w / 2, h / 2, 6, 0, 7)
+    ctx.stroke()
+  }
   if (dot) {
     ctx.fillStyle = "#ffb454"
     ctx.strokeStyle = "rgb(20 18 16 / .9)"
@@ -45,8 +52,8 @@ function hud(s) {
   if (!s) return
   $("bar").hidden = !!s.hand
   if (s.hand) {
-    $("line").textContent = `Hook to ${s.on}`
-    $("keys").textContent = `${key(s.key)} to hook`
+    $("line").textContent = s.on ? `Hook to ${s.on}` : s.why
+    $("keys").textContent = s.on ? `${key(s.key)} to hook` : s.aims ? "Look at where the hook should go" : ""
     return
   }
   const doing = s.motor > 0 ? "reeling in" : s.motor < 0 ? "letting out" : "holding"
@@ -57,7 +64,7 @@ function hud(s) {
 
 ugc.onMessage(m => {
   if (m.type === "frame") {
-    draw(list(m.ropes), m.dot)
+    draw(list(m.ropes), m.dot, m.hud && m.hud.aims)
     hud(m.hud)
   } else if (m.type === "said") {
     $("said").textContent = m.text

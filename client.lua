@@ -1,8 +1,9 @@
 -- The half of Winch in the player's game: taking the hook, hooking it, the
--- motor, the pull, and drawing the rope.
+-- motor, the pull, and showing the rope: the game's own, or on a client
+-- without Ropes (N322) one drawn by the page.
 --
--- The pull is ours, not the game's: its rope natives take a script struct the
--- client doesn't let resources pass. Every game works out the pull of every
+-- The pull is ours, not the game's: its rope is kept just long enough to reach,
+-- so it only looks. Every game works out the pull of every
 -- winch from where it sees both ends, and pushes only the cars it runs: the
 -- one its player drives, or an empty one they were last to drive. Core shares
 -- those cars' movement as always, so both cars move for everyone.
@@ -22,6 +23,9 @@ local BITS = 14           -- pieces a rope is drawn in
 local OVERHANG = 0.8      -- metres from an axle to the bumper, where no bone says
 local BUMPER_UP = 0.15    -- metres from the wheels' middles up to the hook
 local ORDINARY = 1800     -- kg, when a car's mass can't be read
+local HAND = 14284        -- the hand bone the game's own missions tie ropes to
+local SPARE = 0.05        -- metres the game's rope is longer than the way it spans
+local RAY = 275           -- what the aim stops at: the map 1, vehicles 2, objects 16, foliage 256
 
 local me                  -- our player id, from the server
 local winches = {}        -- owner -> winch as the server says it, with `live` (ours, below)
@@ -29,6 +33,9 @@ local motor = 0           -- 1 in, -1 out, 0 off
 local holding             -- the command whose held key runs the motor, or nil
 local ours, theirs = {}, {} -- empty cars we, or someone else, last drove: handle -> true
 local power = CONFIG.strongest
+local realRopes = Ropes ~= nil -- false once the game wouldn't make one
+local ropes = {}          -- owner -> { id, key, length }: the game's ropes, ours to show
+local rays = true         -- false on a client that can't tell what a ray hit
 local asked               -- when and for whose hook unhooking was first pressed
 
 -- live = { car, hookCar: handles; dist, speed: of the ends; pulling; ... }
@@ -303,29 +310,71 @@ local function takeHook()
     say(("Hook taken from the %s. Walk to a tree or a car and press %s."):format(point.name, CONFIG.hookKey))
 end
 
--- What the hook in hand would go on: a point on a car, or whatever is here.
+-- What is at the middle of the screen, within reach of the player:
+-- { pos, car, at }, or nil and why not. The ray starts level with the player,
+-- not at the camera behind them.
+local function aim(w)
+    local cam, rot, me3 = CAM.GetGameplayCamCoord(), CAM.GetGameplayCamRot(2), where(ped())
+    local flat = math.cos(rot.x)
+    local dir = v3(-math.sin(rot.z) * flat, math.cos(rot.z) * flat, math.sin(rot.x))
+    local function along(d)
+        return v3(cam.x + dir.x * d, cam.y + dir.y * d, cam.z + dir.z * d)
+    end
+    local from = math.max(0, (me3.x - cam.x) * dir.x + (me3.y - cam.y) * dir.y + (me3.z - cam.z) * dir.z)
+    local ray = SHAPETEST.StartExpensiveSynchronousShapeTestLosProbe(along(from), along(from + CONFIG.aimReach + 2), RAY, ped(), 7)
+    local _, hit, pos, _, entity = SHAPETEST.GetShapeTestResult(ray, false)
+    if not hit or apart(pos, me3) > CONFIG.aimReach then
+        return nil, "Nothing in reach there"
+    end
+    if there(entity) and ENTITY.IsEntityAVehicle(entity) then
+        if entity == w.live.car then
+            return nil, "That is the winch's own car"
+        end
+        local at = ENTITY.GetOffsetFromEntityGivenWorldCoords(entity, pos)
+        return { pos = pos, car = entity, at = v3(at.x, at.y, at.z), name = "the car here" }
+    end
+    return { pos = v3(pos.x, pos.y, pos.z), name = "this" }
+end
+
+-- What the hook in hand would go on. Where the client can't aim: the nearest
+-- point of a car, or else wherever the hand is.
 local function target(w)
+    if rays then
+        local ok, found, why = pcall(aim, w)
+        if ok then
+            return found, why
+        end
+        rays = false
+        Log.warn("winch: hooks go where you stand, not where you look: " .. tostring(found))
+    end
     local h = hand(ped())
     local near = nearestPoint(nearby(), h, CONFIG.hookReach, function(c) return c ~= w.live.car end)
-    return near, h
+    if near then
+        return { pos = onCar(near.car, near.point), car = near.car, at = v3(near.point.x, near.point.y, near.point.z),
+            name = "the car's " .. near.point.name }
+    end
+    return { pos = v3(h.x, h.y, h.z), name = "a tree, post or rock here" }
 end
 
 local function hookUp(w)
     if seatedIn() then
         return say("Get out to hook the rope to something.")
     end
-    local near, h = target(w)
-    if near then
-        w.hook = { kind = "car", car = refOf(near.car), at = v3(near.point.x, near.point.y, near.point.z) }
-        w.live.hookCar = near.car
+    local on, why = target(w)
+    if not on then
+        return say(why .. ".")
+    end
+    if on.car then
+        w.hook = { kind = "car", car = refOf(on.car), at = on.at }
+        w.live.hookCar = on.car
     else
-        w.hook = { kind = "world", pos = v3(h.x, h.y, h.z) }
+        w.hook = { kind = "world", pos = on.pos }
     end
     local a, b = ends(me, w)
     w.live.dist, w.live.speed, w.live.now = nil, 0, 0
     w.length = math.max(CONFIG.shortest, math.min(CONFIG.longest, (a and b and apart(a, b) or CONFIG.longest) + 0.2))
     tell(w)
-    say(near and ("Hooked to the car's %s."):format(near.point.name) or "Hooked here.")
+    say(on.car and ("Hooked to %s."):format(on.name) or "Hooked here.")
 end
 
 -- Whose hook the player could let go: their own, one on the car they drive,
@@ -487,6 +536,55 @@ local function pull(owner, w, a, b, dt, now)
     end
 end
 
+-- Shows a winch's rope as one of the game's. False when there are none to be had.
+local function hang(owner, w, a, b)
+    if not realRopes then
+        return false
+    end
+    local live, hook, to = w.live, w.hook, nil
+    if hook.kind == "world" then
+        to = v3(hook.pos.x, hook.pos.y, hook.pos.z)
+    elseif hook.kind == "car" then
+        to = { entity = live.hookCar, offset = v3(hook.at.x, hook.at.y, hook.at.z) }
+    else
+        to = { entity = ped(), bone = HAND }
+    end
+    local key = ("%s %s %s %.3f %.3f %.3f"):format(hook.kind, live.car, to.entity or 0,
+        (to.offset or to).x or 0, (to.offset or to).y or 0, (to.offset or to).z or 0)
+    -- Never shorter than the way between its ends, so that it pulls nothing. In
+    -- the hand it pays out by itself.
+    local length = math.max(apart(a, b), hook.kind == "hand" and 0 or w.length) + SPARE
+    length = math.min(length + (hook.kind == "hand" and 0.4 or 0), 200)
+    local rope = ropes[owner]
+    if rope and rope.key ~= key then
+        Ropes.delete(rope.id)
+        rope, ropes[owner] = nil, nil
+    end
+    if not rope then
+        local ok, id = pcall(Ropes.create, { entity = live.car, offset = v3(w.at.x, w.at.y, w.at.z) }, to, length, 200)
+        if not ok then
+            realRopes = false
+            Log.warn("winch: drawing ropes, the game made none: " .. tostring(id))
+            return false
+        end
+        ropes[owner] = { id = id, key = key, length = length }
+    elseif math.abs(rope.length - length) > 0.01 then
+        Ropes.setLength(rope.id, length)
+        rope.length = length
+    end
+    return true
+end
+
+-- Takes away the game's ropes not in `shown`.
+local function clear(shown)
+    for owner, rope in pairs(ropes) do
+        if not shown[owner] then
+            ropes[owner] = nil
+            Ropes.delete(rope.id)
+        end
+    end
+end
+
 -- A rope as points on the screen, in runs broken where it is out of view:
 -- { x, y, metres from the camera }.
 local function drawn(w, a, b, cam)
@@ -511,14 +609,19 @@ end
 
 local showing = false
 
-local function show(ropes)
+local function show(lines)
     local w = mine()
     local hud, dot
     if w and w.hook.kind == "hand" then
-        local near = not seatedIn() and target(w) or nil
-        hud = { hand = true, key = CONFIG.hookKey, on = near and ("the car's " .. near.point.name) or "a tree, post or rock here" }
-        if near then
-            local seen, x, y = GRAPHICS.GetScreenCoordFromWorldCoord(onCar(near.car, near.point))
+        local on, why
+        if seatedIn() then
+            why = "Get out to hook the rope"
+        else
+            on, why = target(w)
+        end
+        hud = { hand = true, key = CONFIG.hookKey, on = on and on.name or nil, why = why, aims = rays and not seatedIn() }
+        if on and (on.car or rays) then
+            local seen, x, y = GRAPHICS.GetScreenCoordFromWorldCoord(on.pos)
             dot = seen and { x, y } or nil
         end
     elseif w then
@@ -527,10 +630,10 @@ local function show(ropes)
             holds = Commands.held ~= nil, inKey = CONFIG.inKey, outKey = CONFIG.outKey, key = CONFIG.hookKey,
         }
     end
-    if #ropes > 0 or hud or showing then
-        send("frame", { ropes = ropes, hud = hud or false, dot = dot or false })
+    if #lines > 0 or hud or showing then
+        send("frame", { ropes = lines, hud = hud or false, dot = dot or false })
     end
-    showing = #ropes > 0 or hud ~= nil
+    showing = #lines > 0 or hud ~= nil
 end
 
 local scanned, last = -SCAN_EVERY, nil
@@ -553,9 +656,9 @@ local function tick(now)
         end
     end
     if not next(winches) and not showing or not there(ped()) then
-        return
+        return clear({})
     end
-    local at, cam, ropes = where(ped()), CAM.GetGameplayCamCoord(), {}
+    local at, cam, lines, shown = where(ped()), CAM.GetGameplayCamCoord(), {}, {}
     local list = {}
     for owner, w in pairs(winches) do
         list[#list + 1] = { owner, w }
@@ -583,13 +686,18 @@ local function tick(now)
                 say("The rope is too short: the hook slipped from your hand.")
             end
             if winches[owner] == w and apart(a, at) < DRAWN then
-                ropes[#ropes + 1] = drawn(w, a, b, cam)
+                if hang(owner, w, a, b) then
+                    shown[owner] = true
+                else
+                    lines[#lines + 1] = drawn(w, a, b, cam)
+                end
             end
         else
             w.live.dist = nil
         end
     end
-    show(ropes)
+    clear(shown)
+    show(lines)
 end
 
 -- From the server ----------------------------------------------------------------------------

@@ -7,8 +7,9 @@ local ORDER = {}
 local clock, cars, games, peds = 0, {}, {}, {}
 local STEP = 45           -- ms a tick, as slow as the game's scripts get
 
-local function boot(id)
-    local g = { id = id, handlers = {}, commands = {}, said = {}, frames = {} }
+-- `now` is a client with ropes and rays; without it, one from before N322.
+local function boot(id, now)
+    local g = { id = id, ropes = {}, made = 0, handlers = {}, commands = {}, said = {}, frames = {} }
     local PED = 1000 + id
     peds[PED] = { x = 0, y = 0, z = 0 }
     g.ped = peds[PED]
@@ -47,13 +48,52 @@ local function boot(id)
     }
     env.PHYSICS = { ActivatePhysics = function() end }
     env.CAM = { GetGameplayCamCoord = function() return { x = 0, y = -5, z = 2 } end }
+    if now then
+        -- Looking along +y from 5 m behind; g.look is what is there, if anything.
+        env.CAM.GetGameplayCamRot = function(order) assert(order == 2); return { x = 0, y = 0, z = 0 } end
+        env.CAM.GetGameplayCamCoord = function() return { x = g.ped.x, y = g.ped.y - 5, z = 1 } end
+        env.SHAPETEST = {
+            StartExpensiveSynchronousShapeTestLosProbe = function(from, to, flags, ignore, last)
+                assert(math.type(flags) == "integer" and ignore == PED and last == 7)
+                assert(math.abs(from.y - g.ped.y) < 1e-6 and to.y > from.y and to.x == from.x, "ahead, from the player on")
+                return 5
+            end,
+            GetShapeTestResult = function(ray, all)
+                assert(ray == 5 and all == false)
+                local l = g.look
+                return 2, l ~= nil, l and l.pos or { x = 0, y = 0, z = 0 }, { x = 0, y = -1, z = 0 }, l and l.car or 0
+            end,
+        }
+        env.ENTITY.IsEntityAVehicle = function(e) return cars[e] ~= nil end
+        local function place(e)
+            if not e.entity then return e end
+            assert(cars[e.entity] or peds[e.entity], "tied to something there")
+            return add(pos(e.entity), e.offset or { x = 0, y = 0.4, z = 0 })
+        end
+        env.Ropes = {
+            create = function(from, to, length, longest)
+                assert(length <= longest and longest <= 200)
+                g.made = g.made + 1
+                g.ropes[g.made] = { from = from, to = to, length = length, span = function()
+                    local a, b = place(from), place(to)
+                    return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + (a.z - b.z) ^ 2)
+                end }
+                return g.made
+            end,
+            setLength = function(id, length) g.ropes[id].length = length end,
+            delete = function(id) assert(g.ropes[id]); g.ropes[id] = nil end,
+        }
+    end
     env.GRAPHICS = { GetScreenCoordFromWorldCoord = function() return true, 0.5, 0.5 end }
     env.UI = { open = function() end, close = function() end, send = function(d)
         if d.type == "said" then g.said[#g.said + 1] = d.text else g.frame = d end
     end }
     env.Hash = { joaat = joaat }
     env.Timer = { now = function() return clock end }
-    env.Log = { info = function(t) if os.getenv("LOUD") then print(id, t) end end, warn = function(t) error("warned: " .. t) end }
+    env.Log = { info = function(t) if os.getenv("LOUD") then print(id, t) end end, warn = function(t)
+        if now or not t:find("not where you look") then error("warned: " .. t) end
+        g.warned = (g.warned or 0) + 1
+    end }
     env.Commands = { register = function(c) g.commands[c.name] = c.run end, held = function(n) return g.held == n end }
     env.Events = { on = function(n, f) g.handlers[n] = f end }
     env.Net = { toServer = function(n, ...) ORDER[#ORDER + 1] = { id, n, ... } end }
@@ -247,4 +287,76 @@ run(500)
 cars[20] = nil
 run(12000)
 check(a.said[#a.said]:find("car is gone"), "a winch whose car is gone goes too")
+check(a.warned == 1, "a client that can't aim is told once")
+
+-- With the game's ropes and a ray to aim by --------------------------------------------------------
+games, cars, peds, ORDER = {}, {}, {}, {}
+server.handlers["player:dropped"]({ source = 0 }, 1)
+server.handlers["player:dropped"]({ source = 0 }, 2)
+a, b = boot(1, true), boot(2, true)
+mine, his = add(30, 0, 0, 1, 2500), add(31, 0, 15, 2, 1500)
+a.seat, b.seat = 30, 31
+walk(b, 0, 15)
+run(1000)
+local function only(g)
+    local n, rope = 0, nil
+    for _, r in pairs(g.ropes) do n, rope = n + 1, r end
+    assert(n <= 1, "one rope to a winch")
+    return rope
+end
+a.commands.winch()
+a.seat, mine.driver = nil, nil
+walk(a, 0, 6)
+run(500)
+check(only(a).to.bone and #a.frame.ropes == 0, "the rope in the hand is the game's, none drawn")
+walk(a, 0, 12)
+run(500)
+check(a.made == 1 and only(a).length >= only(a).span(), "it pays out as the player walks")
+check(a.frame.hud.why and not a.frame.hud.on and a.frame.hud.aims, "nothing at the middle of the screen, nothing to hook to")
+a.commands.winch()
+check(a.said[#a.said] == "Nothing in reach there.", "and pressing says so")
+a.look = { pos = { x = 0, y = 17, z = 1 }, car = 31 }
+run(100)
+check(not a.frame.hud.on, "too far off is no good either")
+a.look = { pos = { x = 0, y = 2, z = 0 }, car = 30 }
+walk(a, 0, 3)
+a.commands.winch()
+check(a.said[#a.said]:find("own car"), "nor its own car")
+walk(a, 0, 12)
+a.look = { pos = { x = 0.37, y = 13.1, z = 0.42 }, car = 31 }
+run(100)
+check(a.frame.hud.on == "the car here" and a.frame.dot, "a spot on their car is marked")
+a.commands.winch()
+a.look = nil
+run(1000)
+local at = only(a).to.offset
+check(only(a).to.entity == 31 and math.abs(at.x - 0.37) < 1e-6 and math.abs(at.y + 1.9) < 1e-6 and math.abs(at.z - 0.42) < 1e-6,
+    "hooked at the very spot")
+at = only(b).to.offset
+check(only(b).from.entity == 30 and math.abs(at.x - 0.37) < 1e-6 and #b.frame.ropes == 0, "their game hangs the same rope")
+local made, len = a.made, only(a).length
+a.held = "winchin"
+a.commands.winchin()
+for _ = 1, 100 do
+    run(STEP)
+    assert(only(a).length >= only(a).span() - 0.15, "the game's rope never pulls")
+end
+check(a.made == made and only(a).length < len - 1, "reeled in, the same rope gets shorter")
+a.held = nil
+a.commands.winch() a.commands.winch()
+run(500)
+check(not only(a) and not only(b), "unhooked, both ropes go")
+
+a.look = nil
+walk(a, 0, mine.pos.y + 3)
+a.commands.winch()
+walk(a, 3, mine.pos.y + 8)
+a.look = { pos = { x = 3, y = mine.pos.y + 9, z = 1.3 }, car = 0 }
+run(100)
+a.commands.winch()
+run(1000)
+check(a.said[#a.said] == "Hooked here." and only(a).to.z == 1.3 and only(b).to.z == 1.3, "hooked to a tree where they looked")
+cars[30] = nil
+run(1000)
+check(not only(a) and not only(b), "no rope hangs on a car that is gone")
 print("all passed")

@@ -20,7 +20,8 @@ CONFIG = {
     snapAfter = 1000,      -- ... for this long, ms
 
     winchReach = 2.5,      -- how near a car's winch the hook can be taken, metres
-    hookReach = 1.6,       -- how near a point on a car it can be hooked
+    aimReach = 3.5,        -- how far from the player the hook can be put where they look
+    hookReach = 1.6,       -- how near a point on a car it is hooked, on a client that can't aim
     unhookReach = 3.0,     -- how near someone else's hook it can be let go
 
     -- While the mod is tuned: logs the pull once a second, and /winchpower
