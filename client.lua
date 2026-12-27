@@ -436,82 +436,106 @@ local function stop()
 end
 
 -- The prompts -----------------------------------------------------------------------------
--- The game's own, on the arrow keys (a controller's D-pad). What each does now
--- is in `wanted`: { text, hold: held until full, use: called when used }.
+-- The game's own, a word each. Nearly all on E (a controller's D-pad right): a
+-- tap, and a hold where E has a second use. Letting rope out is on R (B), as
+-- pulling has E.
 
-local KEYS = { left = "INPUT_SCRIPT_PAD_LEFT", up = "INPUT_SCRIPT_PAD_UP", down = "INPUT_SCRIPT_PAD_DOWN" }
-local ORDER = { "up", "down", "left" }
-local prompts = {}        -- key -> { id, text, hold, use, spent }
+local E, R = "INPUT_SCRIPT_PAD_RIGHT", "INPUT_SCRIPT_RRIGHT"
+local WHEEL = "INPUT_CHARACTER_WHEEL" -- holding E is also the character wheel's
+local TAP = 300           -- ms: E let go sooner was a tap, held longer a hold
+local HOLD = 1500         -- ms E is held for a hold at the most, however the game fills it
+local KEY = { tap = E, hold = E, pull = E, release = R }
+local ORDER = { "tap", "hold", "pull", "release" }
+local prompts = {}        -- one of ORDER -> { id, text, use }
 local prompting = true    -- false once the game wouldn't show one
+local since               -- when E went down, or nil
+local eaten = true        -- E has done its thing: nothing more until it is let go
 
-local function putAway()
-    off(me)
+-- Whether the player stands at either end of their winch's rope.
+local function atRope(w)
+    local a, b = ends(me, w)
+    local at = where(ped())
+    return a ~= nil and b ~= nil and math.min(apart(a, at), apart(b, at)) < CONFIG.unhookReach
 end
 
+-- The prompts there should be: { text, use: what it does, but for the motor's }.
 local function wanted(on)
-    local w = mine()
+    local w, unhook = mine(), { text = "Unhook", use = press }
     if w and w.hook.kind == "hand" then
         return {
-            left = on and { text = on.car and "Hook to the car here" or "Hook here", use = press } or nil,
-            down = { text = "Put the hook away", use = putAway },
+            tap = on and { text = "Hook", use = press } or nil,
+            hold = { text = "Cancel", use = function() off(me) end },
         }
     elseif w then
         return {
-            up = w.length > CONFIG.shortest and { text = ("Reel in (%.0f m)"):format(w.length) } or nil,
-            down = w.length < CONFIG.longest and { text = "Let rope out" } or nil,
-            left = { text = "Unhook", hold = true, use = press },
+            tap = not seatedIn() and atRope(w) and unhook or nil,
+            pull = w.length > CONFIG.shortest and { text = "Pull" } or nil,
+            release = w.length < CONFIG.longest and { text = "Release" } or nil,
         }
     elseif me and toUnhook() then
-        return { left = { text = "Unhook", hold = true, use = press } }
+        return seatedIn() and { hold = unhook } or { tap = unhook }
     elseif me and offered then
-        return { left = { text = "Take the winch hook", use = press } }
+        return { tap = { text = "Winch", use = press } }
     end
     return {}
 end
 
--- Shows what is wanted, and no more. One that was used stays as it was until
--- its key is let go: the same press must not go on to what comes next.
+-- Shows what is wanted, and no more.
 local function prompt(want)
-    for _, key in ipairs(ORDER) do
-        local p, to = prompts[key], want[key]
-        if p and p.spent and Prompts.held(p.id) then
-            to = p
-        elseif p and (not to or p.spent or (to.hold or false) ~= p.hold) then
+    for _, name in ipairs(ORDER) do
+        local p, to = prompts[name], want[name]
+        if p and (not to or p.text ~= to.text) then
             Prompts.delete(p.id)
-            p, prompts[key] = nil, nil
+            p, prompts[name] = nil, nil
         end
-        if to and to ~= p and prompting then
-            if not p then
-                local ok, id = pcall(Prompts.create, to.text, KEYS[key], { hold = to.hold or false })
-                if not ok then
-                    prompting = false
-                    Log.warn("winch: no prompts, so its commands only: " .. tostring(id))
-                    return say("The winch's prompts can't be shown here: type /winch, /winchin and /winchout.")
-                end
-                p = { id = id, text = to.text, hold = to.hold or false }
-                prompts[key] = p
-            elseif p.text ~= to.text then
-                Prompts.setText(p.id, to.text)
-                p.text = to.text
+        if to and not p and prompting then
+            local ok, id = pcall(Prompts.create, to.text, KEY[name], { hold = name == "hold" })
+            if not ok then
+                prompting = false
+                Log.warn("winch: no prompts, so its commands only: " .. tostring(id))
+                return say("The winch's prompts can't be shown here: type /winch, /winchin and /winchout.")
             end
+            p = { id = id, text = to.text }
+            prompts[name] = p
+        end
+        if p then
             p.use = to.use
         end
     end
 end
 
 -- What the player does with the prompts there are.
-local function keys()
-    local w, way = mine(), 0
-    for key, p in pairs(prompts) do
-        PAD.SetInputExclusive(0, Hash.joaat(KEYS[key])) -- the phone and the rest wait
-        if not p.use then
-            way = way + (Prompts.held(p.id) and (key == "up" and 1 or -1) or 0)
-        elseif not p.spent and Prompts.used(p.id) then
-            p.spent = true
-            p.use()
-            return
+local function keys(now)
+    local tap, hold, pull, release = prompts.tap, prompts.hold, prompts.pull, prompts.release
+    local any, way = tap or hold or pull, 0
+    for name in pairs(prompts) do
+        PAD.SetInputExclusive(0, Hash.joaat(KEY[name])) -- what else the key does waits
+    end
+    if not any then
+        since, eaten = nil, true
+    else
+        PAD.DisableControlAction(0, Hash.joaat(WHEEL), true)
+        if not Prompts.held(any.id) then
+            local tapped = since and not eaten and now - since <= TAP
+            since, eaten = nil, false
+            if tapped and tap then
+                return tap.use()
+            end
+        elseif not eaten then
+            since = since or now
+            local use = tap and not hold and not pull and tap.use
+                or hold and (Prompts.used(hold.id) or now - since >= HOLD) and hold.use
+            if use then
+                eaten = true
+                return use()
+            end
+            way = pull and (not tap or now - since > TAP) and 1 or 0
         end
     end
+    if way == 0 and release and Prompts.held(release.id) then
+        way = -1
+    end
+    local w = mine()
     if w and w.hook.kind ~= "hand" and not typed then
         if way == 0 and motor ~= 0 then
             stop()
@@ -699,7 +723,7 @@ local scanned, last = -SCAN_EVERY, nil
 local function tick(now)
     local dt = math.min(MOST_DT, (now - (last or now)) / 1000)
     last = now
-    keys()
+    keys(now)
     if now - scanned >= SCAN_EVERY then
         scanned = now
         local cars = nearby()

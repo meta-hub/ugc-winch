@@ -3,15 +3,16 @@
 A mod for gta6-ugc-mp servers: every car has a winch at its front and rear.
 Hook it to a tree or to another car, and reel the rope in or out.
 
-The keys are the game's own prompts, on the arrow keys (a controller's D-pad):
+The keys are the game's own prompts. On a controller E is the D-pad's right, R is B.
 
 | Prompt | Key | When |
 | --- | --- | --- |
-| Take the winch hook | Left | On foot, at the front or rear of the car you last drove |
-| Hook here, Hook to the car here | Left | With the hook, for exactly where you look: a spot on a car, a tree, a rock. A dot marks it when it is in reach (3.5 m) |
-| Put the hook away | Down | With the hook |
-| Reel in, Let rope out | Up, Down, held | Once hooked, on foot or in a car |
-| Unhook | Left, held until full | Once hooked. Also for someone else's hook: on the car you drive, or beside you |
+| Winch | E | On foot, at the front or rear of the car you last drove: takes the hook |
+| Hook | E | With the hook, for exactly where you look: a spot on a car, a tree, a rock. A dot marks it when it is in reach (3.5 m) |
+| Cancel | Hold E | With the hook: puts it away |
+| Pull | Hold E | Once hooked, on foot or in a car: reels in while held |
+| Release | Hold R | The same, letting rope out |
+| Unhook | E | On foot at either end of the rope, or at someone else's hook. Hold E in a car someone hooked |
 
 The hook can't be taken from inside a car. Typed, `/winch` takes, hooks and
 unhooks (at any car, not only yours), and `/winchin` and `/winchout` run until
