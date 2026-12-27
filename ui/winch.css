@@ -1,10 +1,6 @@
 html, body { margin: 0; overflow: hidden; background: transparent; font: 15px/1.4 "Segoe UI", sans-serif; color: #fff; }
-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; }
-#said, #hud { position: fixed; left: 50%; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px; background: rgb(18 16 24 / .78); text-align: center; }
-#said { bottom: 170px; }
-#hud { bottom: 70px; min-width: 260px; }
-#line { font-weight: 600; font-variant-numeric: tabular-nums; }
-#bar { height: 4px; margin: 6px 0; border-radius: 2px; background: rgb(255 255 255 / .2); overflow: hidden; }
-#load { display: block; height: 100%; width: 0; background: #ffb454; }
-#keys { font-size: 13px; opacity: .8; }
+#ring, #dot { position: fixed; left: 50%; top: 50%; box-sizing: border-box; border-radius: 50%; transform: translate(-50%, -50%); }
+#ring { width: 14px; height: 14px; border: 2px solid rgb(255 255 255 / .7); }
+#dot { width: 16px; height: 16px; background: #ffb454; border: 2px solid rgb(20 18 16 / .9); }
+#said { position: fixed; left: 50%; bottom: 170px; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px; background: rgb(18 16 24 / .78); text-align: center; }
 [hidden] { display: none !important; }

@@ -3,23 +3,25 @@
 A mod for gta6-ugc-mp servers: every car has a winch at its front and rear.
 Hook it to a tree or to another car, and reel the rope in or out.
 
-| Key | Does |
-| --- | --- |
-| B, at the front or rear of a car, or driving it (front) | Takes the hook in your hand |
-| B, with the hook | Hooks it exactly where you look: a spot on a car, a tree, a rock. A dot in the middle of the screen says it is in reach (3.5 m) |
-| Page Up | Reels in while held |
-| Page Down | Lets rope out while held |
-| B twice | Unhooks. Also for someone else's hook: on the car you drive, or beside you |
+The keys are the game's own prompts, on the arrow keys (a controller's D-pad):
 
-Holding needs a client with `Commands.held` (gta6-ugc-mp N321). On an older one,
-and for `/winchin` and `/winchout` typed, press or type once to start and again
-to stop.
+| Prompt | Key | When |
+| --- | --- | --- |
+| Take the winch hook | Left | On foot, at the front or rear of the car you last drove |
+| Hook here, Hook to the car here | Left | With the hook, for exactly where you look: a spot on a car, a tree, a rock. A dot marks it when it is in reach (3.5 m) |
+| Put the hook away | Down | With the hook |
+| Reel in, Let rope out | Up, Down, held | Once hooked, on foot or in a car |
+| Unhook | Left, held until full | Once hooked. Also for someone else's hook: on the car you drive, or beside you |
+
+The hook can't be taken from inside a car. Typed, `/winch` takes, hooks and
+unhooks (at any car, not only yours), and `/winchin` and `/winchout` run until
+typed again.
 
 `/winchoff` puts your winch away. A player has one winch at a time. The rope
 is at most 40 m; stretched too far for a second, it snaps. A heavier car has a
 stronger winch, and between two cars the lighter one moves first.
 
-`config.lua` has the keys, the rope and the strength. With `testing = true` the
+`config.lua` has the rope and the strength. With `testing = true` the
 pull is logged once a second and `/winchpower 1-60` changes how hard your own
 game pulls, and `/winchrope wire 16` the kind (wire, rope, thin) and
 thickness in mm of the ropes you see; turn it off on a public server.
@@ -31,10 +33,9 @@ through the normal sync.
 The rope you see is the game's own. It is kept just long enough to reach, so
 it hangs and swings but doesn't pull. Each player's game hangs its own.
 
-**Older clients.** Aiming and the game's rope need a client with `Ropes` and a
-callable `GetShapeTestResult` (gta6-ugc-mp N322). Without them the hook goes on
-the nearest corner, end or side of a car, or wherever you stand, and a page
-over the game draws the rope.
+**Needs** a gta6-ugc-mp client with `Ropes` (N322) and `Prompts` (N323).
+
+The winch some trucks have at the rear is the game's own. The mod leaves it alone.
 
 **Not there yet.**
 

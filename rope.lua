@@ -34,26 +34,11 @@ function Rope.reel(length, motor, dt, distance, strongest)
     return math.max(CONFIG.shortest, math.min(CONFIG.longest, length))
 end
 
--- How far the middle of a slack rope hangs below its ends' line, metres.
-function Rope.sag(length, distance)
-    if length <= distance then
-        return 0
-    end
-    return math.min(math.sqrt(0.375 * distance * (length - distance)), length / 2)
-end
-
--- Where the hook goes on a car, in the car's frame. `size` is { side, front,
--- rear, z }: how far out its wheels are, where its ends are, how high to hook.
+-- Where a car's winches are, in the car's frame. `size` is { front, rear, z }:
+-- where its ends are, and how high its winches sit.
 function Rope.points(size)
-    local x, z = size.side, size.z
     return {
-        { name = "front", x = 0, y = size.front, z = z, winch = true },
-        { name = "rear", x = 0, y = size.rear, z = z, winch = true },
-        { name = "front left", x = -x * 0.8, y = size.front, z = z },
-        { name = "front right", x = x * 0.8, y = size.front, z = z },
-        { name = "rear left", x = -x * 0.8, y = size.rear, z = z },
-        { name = "rear right", x = x * 0.8, y = size.rear, z = z },
-        { name = "left side", x = -x, y = (size.front + size.rear) / 2, z = z },
-        { name = "right side", x = x, y = (size.front + size.rear) / 2, z = z },
+        { name = "front", x = 0, y = size.front, z = size.z },
+        { name = "rear", x = 0, y = size.rear, z = size.z },
     }
 end

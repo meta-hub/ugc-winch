@@ -7,9 +7,9 @@ local ORDER = {}
 local clock, cars, games, peds = 0, {}, {}, {}
 local STEP = 45           -- ms a tick, as slow as the game's scripts get
 
--- `now` is a client with ropes and rays; without it, one from before N322.
-local function boot(id, now)
-    local g = { id = id, ropes = {}, made = 0, handlers = {}, commands = {}, said = {}, frames = {} }
+local LEFT, UP, DOWN = 101, 102, 103 -- the arrow keys' inputs
+local function boot(id, noPrompts)
+    local g = { id = id, prompts = {}, shown = 0, own = {}, ropes = {}, made = 0, handlers = {}, commands = {}, said = {}, frames = {} }
     local PED = 1000 + id
     peds[PED] = { x = 0, y = 0, z = 0 }
     g.ped = peds[PED]
@@ -20,7 +20,7 @@ local function boot(id, now)
     end
     local function add(a, b) return { x = a.x + b.x, y = a.y + b.y, z = a.z + b.z } end
     local bones = { wheel_lf = { x = -0.8, y = 1.4, z = -0.3 }, wheel_lr = { x = -0.8, y = -1.4, z = -0.3 } }
-    local function joaat(n) return ({ wheel_lf = 1, wheel_lr = 2 })[n] or 0xFFFFFF00 end
+    local function joaat(n) return ({ wheel_lf = 1, wheel_lr = 2, INPUT_SCRIPT_PAD_LEFT = LEFT, INPUT_SCRIPT_PAD_UP = UP, INPUT_SCRIPT_PAD_DOWN = DOWN })[n] or 0xFFFFFF00 end
     local env = setmetatable({}, { __index = _G })
     env.PLAYER = { PlayerPedId = function() return PED end }
     env.PED = {
@@ -53,8 +53,31 @@ local function boot(id, now)
         end,
     }
     env.PHYSICS = { ActivatePhysics = function() end }
-    env.CAM = { GetGameplayCamCoord = function() return { x = 0, y = -5, z = 2 } end }
-    if now then
+    env.CAM = {}
+    -- g.down is the input held, g.edge one pressed this tick, g.full one held until full.
+    env.PAD = { SetInputExclusive = function(pad, h) assert(pad == 0 and h >= LEFT and h <= DOWN); g.own[h] = clock end }
+    env.Prompts = {
+        create = function(text, control, o)
+            if noPrompts then error("no prompts here") end
+            g.shown = g.shown + 1
+            local c = joaat(control)
+            for _, p in pairs(g.prompts) do assert(p.control ~= c, "one prompt to a key") end
+            g.prompts[g.shown] = { text = text, control = c, hold = o.hold }
+            return g.shown
+        end,
+        setText = function(p, text) assert(g.prompts[p]).text = text end,
+        held = function(p) return assert(g.prompts[p]).control == g.down end,
+        used = function(p)
+            p = assert(g.prompts[p])
+            if p.hold then return g.full == p.control end
+            return g.edge == p.control
+        end,
+        delete = function(p) assert(g.prompts[p]); g.prompts[p] = nil end,
+    }
+    function g.says(control)
+        for _, p in pairs(g.prompts) do if p.control == control then return p.text end end
+    end
+    do
         -- Looking along +y from 5 m behind; g.look is what is there, if anything.
         env.CAM.GetGameplayCamRot = function(order) assert(order == 2); return { x = 0, y = 0, z = 0 } end
         env.CAM.GetGameplayCamCoord = function() return { x = g.ped.x, y = g.ped.y - 5, z = 1 } end
@@ -103,17 +126,20 @@ local function boot(id, now)
     end
     env.GRAPHICS = { GetScreenCoordFromWorldCoord = function() return true, 0.5, 0.5 end }
     env.UI = { open = function() end, close = function() end, send = function(d)
-        if d.type == "said" then g.said[#g.said + 1] = d.text else g.frame = d end
+        if d.type == "said" then g.said[#g.said + 1] = d.text else assert(d.type == "aim"); g.aim = d end
     end }
     env.Hash = { joaat = joaat }
     env.Timer = { now = function() return clock end }
     env.Log = { info = function(t) if os.getenv("LOUD") then print(id, t) end end, warn = function(t)
-        if now or not t:find("not where you look") then error("warned: " .. t) end
+        if not (noPrompts and t:find("no prompts")) then error("warned: " .. t) end
         g.warned = (g.warned or 0) + 1
     end }
-    env.Commands = { register = function(c) g.commands[c.name] = c.run end, held = function(n) return g.held == n end }
+    env.Commands = { register = function(c) assert(not c.key); g.commands[c.name] = c.run end }
     env.Events = { on = function(n, f) g.handlers[n] = f end }
-    env.Net = { toServer = function(n, ...) ORDER[#ORDER + 1] = { id, n, ... } end }
+    env.Net = { toServer = function(n, ...)
+        if n == "winch:length" then g.length = ... elseif n == "winch:set" then g.length = (...).length end
+        ORDER[#ORDER + 1] = { id, n, ... }
+    end }
     env.Thread = {
         spawn = function(f) g.co = coroutine.create(f) end,
         sleep = function(ms) g.wake = clock + ms; coroutine.yield() end,
@@ -178,74 +204,109 @@ local function add(id, x, y, driver, mass, model)
 end
 local function walk(g, x, y) g.ped.x, g.ped.y = x, y end
 
+-- A press lasts one tick but the key stays down for a few, as a finger does.
+local function tap(g, control)
+    g.edge, g.down = control, control
+    run(STEP)
+    g.edge = nil
+    run(STEP * 3)
+    g.down = nil
+    run(STEP * 2)
+end
+local function fill(g, control)
+    g.down = control
+    run(500)
+    g.full = control
+    run(STEP * 2)
+    g.full, g.down = nil, nil
+    run(STEP * 2)
+end
+local function count(t) local n = 0; for _ in pairs(t) do n = n + 1 end return n end
+local function tree(g, y) g.look = { pos = { x = g.ped.x, y = y, z = 1 }, car = 0 } end
+
 -- A tree ---------------------------------------------------------------------------------
 local a = boot(1)
 local car = add(10, 0, 0, 1)
 a.seat = 10
 run(1000)
+check(count(a.prompts) == 0, "no prompt while driving")
+a.commands.winch()
+run(500)
+check(a.said[#a.said]:find("Get out") and count(a.ropes) == 0, "the hook can't be taken from inside a car")
 a.seat, car.driver = nil, nil
 walk(a, 30, 30)
+run(1000)
+check(count(a.prompts) == 0, "nor from far away")
 a.commands.winch()
-check(a.said[#a.said]:find("Stand at"), "no hook to take away from a car")
+check(a.said[#a.said]:find("Stand at"), "and typed it says so")
 walk(a, 0, 3)
-a.commands.winch()
-check(a.said[#a.said]:find("from the front"), "the hook comes off the front winch")
+run(1000)
+check(a.says(LEFT) == "Take the winch hook" and count(a.prompts) == 1 and clock - a.own[LEFT] <= STEP, "at the winch of our car its prompt shows, the key is its own")
+tap(a, LEFT)
+check(count(a.ropes) == 1 and a.says(DOWN) == "Put the hook away" and not a.says(LEFT), "the hook is in the hand, with nothing to hook it to")
+tap(a, DOWN)
+run(1000)
+check(count(a.ropes) == 0 and a.says(LEFT) == "Take the winch hook", "put away again")
+tap(a, LEFT)
 walk(a, 0, 20)
 run(500)
-check(a.frame.hud.hand and #a.frame.ropes == 1, "carrying it, the rope is drawn")
 a.commands.winchin()
 check(a.said[#a.said]:find("Hook the winch"), "the motor waits for the hook")
-a.commands.winch()
-check(a.said[#a.said] == "Hooked here.", "hooked at the tree")
+tree(a, 20.45)
+run(100)
+check(a.says(LEFT) == "Hook here" and a.aim.on and a.aim.dot, "a tree in reach is offered and marked")
+a.edge, a.down = LEFT, LEFT
+run(STEP)
+a.edge = nil
+run(1000)
+check(a.says(LEFT) == "Hook here" and a.length, "hooked, but its key still down goes on to nothing")
+a.down = nil
+run(100)
+check(a.says(LEFT) == "Unhook" and a.says(UP):find("^Reel in %(%d+ m%)$") and a.says(DOWN) == "Let rope out" and not a.aim.on, "let go, the prompts are the motor's")
+a.look = nil
 run(1000)
 check(math.abs(car.pos.y) < 0.05, "a slack rope pulls nothing")
-local before = a.frame.hud.length
-a.commands.winchin()
+local before, words = a.length, a.says(UP)
+a.down = UP
 run(5000)
-check(a.frame.hud.length < before - 2 and car.pos.y > 2, "reeling in pulls the empty car along")
-a.commands.winchin()
+check(a.length < before - 2 and car.pos.y > 2 and a.says(UP) ~= words, "held, it reels in and pulls the empty car along, and the prompt counts the metres")
+a.down = nil
 run(3000)
-local rest, held = car.pos.y, a.frame.hud.length
+local rest, held = car.pos.y, a.length
 run(3000)
-check(math.abs(car.pos.y - rest) < 0.05 and a.frame.hud.length == held, "stopped, it holds still")
-a.commands.winchout()
+check(math.abs(car.pos.y - rest) < 0.05 and a.length == held, "let go, it holds still")
+a.down = DOWN
 run(2000)
-check(a.frame.hud.length > held + 2, "rope let out")
-a.commands.winchout()
--- By its key: only while it is held.
-local was = a.frame.hud.length
-a.held = "winchout"
-a.commands.winchout()
-run(1000)
-check(a.frame.hud.length > was + 1, "a held key lets rope out")
-a.held = nil
+a.down = nil
 run(100)
-was = a.frame.hud.length
-run(1000)
-check(a.frame.hud.length == was and a.frame.hud.motor == 0, "let go, it stops")
-a.held = "winchin"
+check(a.length > held + 2, "and rope is let out while held")
+held = a.length
 a.commands.winchin()
-run(1500)
-a.held = nil
+run(1000)
+a.commands.winchin()
 run(100)
-check(a.frame.hud.length < was - 0.5 and a.frame.hud.motor == 0, "and the same reeling in")
+check(a.length < held - 0.5, "typed, it runs until typed again")
+held = a.length
+run(1000)
+check(a.length == held, "and then holds")
 car.v.y = -6
 car.grip = 0
 run(3000)
-check(20.45 - (car.pos.y + 2.2) < a.frame.hud.length + 1 and math.abs(car.v.y) < 2, "a car sliding away is caught by the rope")
+check(20.45 - (car.pos.y + 2.5) < a.length + 1 and math.abs(car.v.y) < 2, "a car sliding away is caught by the rope")
 car.grip = nil
-a.commands.winchin()
+a.seat, car.driver = 10, 1
+a.down = UP
 run(40000)
-check(a.frame.hud.length == a.CONFIG.shortest, "reeled to the end, the motor stops there")
-check(20.45 - (car.pos.y + 2.2) > 0.8, "and the car stops short of the tree")
-a.commands.winch()
-check(a.said[#a.said]:find("again"), "one press does not unhook")
-run(3000)
-a.commands.winch()
-check(a.said[#a.said]:find("again"), "nor two far apart")
-a.commands.winch()
+a.down = nil
+run(100)
+check(a.length == a.CONFIG.shortest and not a.says(UP), "from its driver's seat, reeled to the end, the motor stops there")
+check(20.45 - (car.pos.y + 2.5) > 0.8, "and the car stops short of the tree")
+a.seat, car.driver = nil, nil
+tap(a, LEFT)
+check(count(a.ropes) == 1, "a press does not unhook")
+fill(a, LEFT)
 run(500)
-check(a.said[#a.said] == "Unhooked." and a.frame.hud == false, "two together do")
+check(count(a.ropes) == 0 and not a.says(UP), "held until full, it does")
 
 -- Another player's car ----------------------------------------------------------------------
 cars = {}
@@ -255,19 +316,23 @@ local his = add(21, 0, 15, 2, 1500)
 a.seat, b.seat = 20, 21
 walk(b, 0, 15)
 run(1000)
-a.commands.winch()
-a.seat, mine.driver = nil, nil
-walk(a, -0.2, 11.9)
-run(500)
-check(a.frame.hud.on == "the car's rear" and a.frame.dot, "the nearest point of their car is offered: " .. a.frame.hud.on)
-walk(a, -1.0, 11.9)
-run(100)
-check(a.frame.hud.on == "the car's rear left", "and another corner from there: " .. a.frame.hud.on)
-a.commands.winch()
+local function hookHis()
+    a.seat, mine.driver = nil, nil
+    walk(a, 0, mine.pos.y + 3)
+    run(1000)
+    tap(a, LEFT)
+    walk(a, 0, his.pos.y - 3)
+    a.look = { pos = { x = 0, y = his.pos.y - 2, z = 0.4 }, car = 21 }
+    run(200)
+    assert(a.says(LEFT) == "Hook to the car here", a.says(LEFT))
+    tap(a, LEFT)
+    a.look = nil
+end
+hookHis()
 a.seat, mine.driver = 20, 1
 run(1000)
-check(#b.frame.ropes == 1 and b.frame.hud == false, "they see the rope")
-a.commands.winchin()
+check(count(b.ropes) == 1 and not b.says(UP) and b.says(LEFT) == "Unhook", "they see the rope, and may only unhook it")
+a.down = UP
 run(4000)
 check(his.pos.y < 13 and mine.pos.y < 0.1, ("the lighter car comes, the heavier holds: %.1f and %.1f"):format(mine.pos.y, his.pos.y))
 his.grip = 60
@@ -280,37 +345,59 @@ his.driver, b.seat = nil, nil
 his.pushedBy, mine.pushedBy = {}, {}
 run(4000)
 check(his.pushedBy[2] and not his.pushedBy[1], "their car left empty is still pulled by their game")
-walk(b, his.pos.x, his.pos.y)
-local c = b.commands.winch
-c() c()
+a.down = nil
+walk(b, his.pos.x, his.pos.y - 2)
 run(500)
-check(a.said[#a.said]:find("let your hook go") and a.frame.hud == false and #b.frame.ropes == 0, "they can unhook themselves")
+fill(b, LEFT)
+run(500)
+check(a.said[#a.said]:find("let your hook go") and count(a.ropes) == 0 and count(b.ropes) == 0, "they can unhook themselves")
 
 -- Snapping, and losing the car -----------------------------------------------------------------
-a.commands.winch()
-a.seat, mine.driver = nil, nil
-walk(a, 0, mine.pos.y + 6)
-a.commands.winch()
-if a.said[#a.said]:find("Hooked to") then walk(a, 0, 0) end
+mine.v.y, his.v.y = 0, 0
+his.pos.y = mine.pos.y + 15
+run(500)
+hookHis()
 run(500)
 mine.pos.y = mine.pos.y - 30
 mine.v.y, mine.grip = 0, 1e9
+his.grip = 1e9
 run(2500)
 check(a.said[#a.said] == "The rope snapped.", "stretched too far for too long, it snaps")
-mine.grip = nil
+mine.grip, his.grip = nil, nil
 walk(a, 0, mine.pos.y + 3)
-a.commands.winch()
-run(500)
+run(1000)
+tap(a, LEFT)
 cars[20] = nil
 run(12000)
-check(a.said[#a.said]:find("car is gone"), "a winch whose car is gone goes too")
-check(a.warned == 1, "a client that can't aim is told once")
+check(a.said[#a.said]:find("car is gone") and count(a.prompts) == 0, "a winch whose car is gone goes too")
+
+-- A game that shows no prompts: told once, and the commands still work.
+games, cars, peds, ORDER = {}, {}, {}, {}
+server.handlers["player:dropped"]({ source = 0 }, 1)
+server.handlers["player:dropped"]({ source = 0 }, 2)
+a = boot(1, true)
+car = add(25, 0, 0, 1)
+a.seat = 25
+run(1000)
+a.seat, car.driver = nil, nil
+walk(a, 0, 3)
+run(3000)
+check(#a.said == 1 and a.said[1]:find("/winch,") and a.warned == 1, "without prompts, the commands are told of once")
+a.commands.winch()
+tree(a, 4)
+run(600)
+a.commands.winch()
+run(100)
+check(count(a.ropes) == 1 and a.length, "and hook it")
+a.commands.winch()
+run(100)
+check(count(a.ropes) == 0, "and unhook it")
 
 -- With the game's ropes and a ray to aim by --------------------------------------------------------
 games, cars, peds, ORDER = {}, {}, {}, {}
 server.handlers["player:dropped"]({ source = 0 }, 1)
 server.handlers["player:dropped"]({ source = 0 }, 2)
-a, b = boot(1, true), boot(2, true)
+a, b = boot(1), boot(2)
 mine, his = add(30, 0, 0, 1, 2500), add(31, 0, 15, 2, 1500)
 a.seat, b.seat = 30, 31
 walk(b, 0, 15)
@@ -321,12 +408,13 @@ local function only(g)
     assert(n <= 1, "one rope to a winch")
     return rope
 end
-a.commands.winch()
 a.seat, mine.driver = nil, nil
+walk(a, 0, 3)
+a.commands.winch()
 walk(a, 0, 6)
 run(500)
 check(only(a).from.offset.y == 2.5 and only(a).from.offset.z < 0.2, "it starts on the bumper, not where the wheels say")
-check(only(a).to.bone == 22798 and only(a).kind == "wire" and #a.frame.ropes == 0, "the rope in the hand is the game's, none drawn")
+check(only(a).to.bone == 22798 and only(a).kind == "wire", "the rope in the hand is the game's")
 walk(a, 0, 12)
 run(500)
 check(a.made == 1 and only(a).length >= only(a).span(), "it pays out as the player walks")
@@ -335,12 +423,12 @@ run(100)
 check(only(a).kind == "thin" and only(a).thickness == 0.005, "its look can be changed while testing")
 a.commands.winchrope(nil, { kind = "wire" })
 run(100)
-check(a.frame.hud.why and not a.frame.hud.on and a.frame.hud.aims, "nothing at the middle of the screen, nothing to hook to")
+check(not a.says(LEFT) and a.aim.on and not a.aim.dot, "nothing at the middle of the screen, nothing to hook to")
 a.commands.winch()
 check(a.said[#a.said] == "Nothing in reach there.", "and pressing says so")
 a.look = { pos = { x = 0, y = 17, z = 1 }, car = 31 }
 run(100)
-check(not a.frame.hud.on, "too far off is no good either")
+check(not a.says(LEFT), "too far off is no good either")
 a.look = { pos = { x = 0, y = 2, z = 0 }, car = 30 }
 walk(a, 0, 3)
 a.commands.winch()
@@ -348,7 +436,7 @@ check(a.said[#a.said]:find("own car"), "nor its own car")
 walk(a, 0, 12)
 a.look = { pos = { x = 0.37, y = 13.1, z = 0.42 }, car = 31 }
 run(100)
-check(a.frame.hud.on == "the car here" and a.frame.dot, "a spot on their car is marked")
+check(a.says(LEFT) == "Hook to the car here" and a.aim.dot, "a spot on their car is marked")
 a.commands.winch()
 a.look = nil
 run(1000)
@@ -356,17 +444,16 @@ local at = only(a).to.offset
 check(only(a).to.entity == 31 and math.abs(at.x - 0.37) < 1e-6 and math.abs(at.y + 1.9) < 1e-6 and math.abs(at.z - 0.42) < 1e-6,
     "hooked at the very spot")
 at = only(b).to.offset
-check(only(b).from.entity == 30 and math.abs(at.x - 0.37) < 1e-6 and not b.frame, "their game hangs the same rope")
+check(only(b).from.entity == 30 and math.abs(at.x - 0.37) < 1e-6 and not b.aim, "their game hangs the same rope")
 local made, len = a.made, only(a).length
-a.held = "winchin"
-a.commands.winchin()
+a.down = UP
 for _ = 1, 100 do
     run(STEP)
     assert(only(a).length >= only(a).span() - 0.15, "the game's rope never pulls")
 end
 check(a.made == made and only(a).length < len - 1, "reeled in, the same rope gets shorter")
-a.held = nil
-a.commands.winch() a.commands.winch()
+a.down = nil
+a.commands.winch()
 run(500)
 check(not only(a) and not only(b), "unhooked, both ropes go")
 
@@ -378,8 +465,8 @@ a.look = { pos = { x = 3, y = mine.pos.y + 9, z = 1.3 }, car = 0 }
 run(100)
 a.commands.winch()
 run(1000)
-check(a.said[#a.said] == "Hooked here." and only(a).to.z == 1.3 and only(b).to.z == 1.3, "hooked to a tree where they looked")
-a.commands.winch() a.commands.winch()
+check(only(a).to.z == 1.3 and only(b).to.z == 1.3, "hooked to a tree where they looked")
+a.commands.winch()
 run(500)
 
 -- A car facing east is pulled by its front, not by whichever part is to the north.
@@ -390,10 +477,9 @@ walk(a, mine.pos.x + 12, mine.pos.y)
 a.look = { pos = { x = a.ped.x, y = a.ped.y + 1, z = 1 }, car = 0 }
 run(100)
 a.commands.winch()
-a.held = "winchin"
-a.commands.winchin()
+a.down = UP
 run(2000)
-a.held = nil
+a.down = nil
 check(a.pushedAt.x > 2 and math.abs(a.pushedAt.y) < 0.2, "a car facing east is pulled by its front")
 cars[30] = nil
 run(1000)
