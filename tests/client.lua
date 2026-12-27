@@ -1,5 +1,5 @@
 -- The client half against a fake game: lua tests/client.lua .   (any Lua 5.4)
--- Cars slide on flat ground, never turning. Two games can be booted that share
+-- Cars slide on flat ground, never turning, but may face east from the start. Two games can be booted that share
 -- the server and the cars, each pushing only what it runs.
 local dir = arg[1]
 local function check(c, m) if not c then error("FAIL: " .. m, 2) end print("ok  " .. m) end
@@ -14,6 +14,10 @@ local function boot(id, now)
     peds[PED] = { x = 0, y = 0, z = 0 }
     g.ped = peds[PED]
     local function pos(e) return peds[e] or cars[e].pos end
+    local function turned(e, o)
+        if cars[e] and cars[e].east then return { x = o.y, y = -o.x, z = o.z } end
+        return o
+    end
     local function add(a, b) return { x = a.x + b.x, y = a.y + b.y, z = a.z + b.z } end
     local bones = { wheel_lf = { x = -0.8, y = 1.4, z = -0.3 }, wheel_lr = { x = -0.8, y = -1.4, z = -0.3 } }
     local function joaat(n) return ({ wheel_lf = 1, wheel_lr = 2 })[n] or 0xFFFFFF00 end
@@ -21,6 +25,7 @@ local function boot(id, now)
     env.PLAYER = { PlayerPedId = function() return PED end }
     env.PED = {
         IsPedInAnyVehicle = function() return g.seat ~= nil end,
+        GetPedBoneCoords = function(p, bone, o) assert(bone == 22798); return add(peds[p], { x = 0.2, y = 0.45, z = o.z }) end,
         GetVehiclePedIsUsing = function() return g.seat or 0 end,
     }
     env.VEHICLE = { GetPedInVehicleSeat = function(c, s) assert(s == -1); return cars[c].driver == id and PED or 0 end }
@@ -32,13 +37,14 @@ local function boot(id, now)
         DoesEntityExist = function(e) return cars[e] ~= nil or peds[e] ~= nil end,
         GetEntityCoords = function(e) return add(pos(e), { x = 0, y = 0, z = 0 }) end,
         GetEntityModel = function(e) return cars[e].model end,
-        GetOffsetFromEntityInWorldCoords = function(e, o) return add(pos(e), o) end,
+        GetOffsetFromEntityInWorldCoords = function(e, o) return add(pos(e), turned(e, o)) end,
         GetOffsetFromEntityGivenWorldCoords = function(e, p) local q = pos(e); return { x = p.x - q.x, y = p.y - q.y, z = p.z - q.z } end,
         GetEntityBoneIndexByName = function(_, h) assert(h >= -2 ^ 31 and h < 2 ^ 31); return (h == 1 or h == 2) and h or -1 end,
         GetWorldPositionOfEntityBone = function(e, i) return add(pos(e), i == 1 and bones.wheel_lf or bones.wheel_lr) end,
         N_0xA558E927B96DD88C = function(e) return cars[e].mass end,
         ApplyForceToEntity = function(e, kind, f, off, bone, localForce, localOff, byMass, a, b)
             assert(kind == 1 and bone == 0 and localForce == false and localOff == true and byMass == true)
+            g.pushedAt = off
             assert(f.x == f.x and off.y, "finite")
             local c = cars[e]
             c.v.x, c.v.y, c.v.z = c.v.x + f.x, c.v.y + f.y, c.v.z
@@ -54,13 +60,24 @@ local function boot(id, now)
         env.CAM.GetGameplayCamCoord = function() return { x = g.ped.x, y = g.ped.y - 5, z = 1 } end
         env.SHAPETEST = {
             StartExpensiveSynchronousShapeTestLosProbe = function(from, to, flags, ignore, last)
+                if flags == 2 then g.bumper = nil -- a bumper 0.3 m further out than the wheels say, up to z 0.2
+                    for id, c in pairs(cars) do
+                        if math.abs(from.x - c.pos.x) < 0.01 and math.abs(to.y - c.pos.y) < 0.01 then
+                            local out = from.y > to.y and 1 or -1
+                            local far = from.z < 0.2 and 2.5 or 1.5
+                            g.bumper = { pos = { x = from.x, y = c.pos.y + out * far, z = from.z }, car = id }
+                        end
+                    end
+                    return 6
+                end
                 assert(math.type(flags) == "integer" and ignore == PED and last == 7)
                 assert(math.abs(from.y - g.ped.y) < 1e-6 and to.y > from.y and to.x == from.x, "ahead, from the player on")
                 return 5
             end,
             GetShapeTestResult = function(ray, all)
-                assert(ray == 5 and all == false)
+                assert((ray == 5 or ray == 6) and all == false)
                 local l = g.look
+                if ray == 6 then l = g.bumper end
                 return 2, l ~= nil, l and l.pos or { x = 0, y = 0, z = 0 }, { x = 0, y = -1, z = 0 }, l and l.car or 0
             end,
         }
@@ -71,10 +88,10 @@ local function boot(id, now)
             return add(pos(e.entity), e.offset or { x = 0, y = 0.4, z = 0 })
         end
         env.Ropes = {
-            create = function(from, to, length, longest)
-                assert(length <= longest and longest <= 200)
+            create = function(from, to, length, o)
+                assert(length <= o.longest and o.longest <= 200)
                 g.made = g.made + 1
-                g.ropes[g.made] = { from = from, to = to, length = length, span = function()
+                g.ropes[g.made] = { kind = o.kind, thickness = o.thickness, from = from, to = to, length = length, span = function()
                     local a, b = place(from), place(to)
                     return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + (a.z - b.z) ^ 2)
                 end }
@@ -308,10 +325,16 @@ a.commands.winch()
 a.seat, mine.driver = nil, nil
 walk(a, 0, 6)
 run(500)
-check(only(a).to.bone and #a.frame.ropes == 0, "the rope in the hand is the game's, none drawn")
+check(only(a).from.offset.y == 2.5 and only(a).from.offset.z < 0.2, "it starts on the bumper, not where the wheels say")
+check(only(a).to.bone == 22798 and only(a).kind == "wire" and #a.frame.ropes == 0, "the rope in the hand is the game's, none drawn")
 walk(a, 0, 12)
 run(500)
 check(a.made == 1 and only(a).length >= only(a).span(), "it pays out as the player walks")
+a.commands.winchrope(nil, { kind = "thin", mm = 5 })
+run(100)
+check(only(a).kind == "thin" and only(a).thickness == 0.005, "its look can be changed while testing")
+a.commands.winchrope(nil, { kind = "wire" })
+run(100)
 check(a.frame.hud.why and not a.frame.hud.on and a.frame.hud.aims, "nothing at the middle of the screen, nothing to hook to")
 a.commands.winch()
 check(a.said[#a.said] == "Nothing in reach there.", "and pressing says so")
@@ -356,6 +379,22 @@ run(100)
 a.commands.winch()
 run(1000)
 check(a.said[#a.said] == "Hooked here." and only(a).to.z == 1.3 and only(b).to.z == 1.3, "hooked to a tree where they looked")
+a.commands.winch() a.commands.winch()
+run(500)
+
+-- A car facing east is pulled by its front, not by whichever part is to the north.
+mine.east = true
+walk(a, mine.pos.x + 3, mine.pos.y)
+a.commands.winch()
+walk(a, mine.pos.x + 12, mine.pos.y)
+a.look = { pos = { x = a.ped.x, y = a.ped.y + 1, z = 1 }, car = 0 }
+run(100)
+a.commands.winch()
+a.held = "winchin"
+a.commands.winchin()
+run(2000)
+a.held = nil
+check(a.pushedAt.x > 2 and math.abs(a.pushedAt.y) < 0.2, "a car facing east is pulled by its front")
 cars[30] = nil
 run(1000)
 check(not only(a) and not only(b), "no rope hangs on a car that is gone")

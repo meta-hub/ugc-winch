@@ -23,7 +23,8 @@ local BITS = 14           -- pieces a rope is drawn in
 local OVERHANG = 0.8      -- metres from an axle to the bumper, where no bone says
 local BUMPER_UP = 0.15    -- metres from the wheels' middles up to the hook
 local ORDINARY = 1800     -- kg, when a car's mass can't be read
-local HAND = 14284        -- the hand bone the game's own missions tie ropes to
+local HAND = 22798        -- the right hand's bone
+local PALM = { x = 0.08, y = 0.0, z = 0.0 } -- from its wrist, in the bone's frame
 local SPARE = 0.05        -- metres the game's rope is longer than the way it spans
 local RAY = 275           -- what the aim stops at: the map 1, vehicles 2, objects 16, foliage 256
 
@@ -36,6 +37,8 @@ local power = CONFIG.strongest
 local realRopes = Ropes ~= nil -- false once the game wouldn't make one
 local ropes = {}          -- owner -> { id, key, length }: the game's ropes, ours to show
 local rays = true         -- false on a client that can't tell what a ray hit
+local CARS = 2            -- the same for vehicles only
+local look = { kind = CONFIG.ropeKind, thickness = CONFIG.ropeThickness, longest = 200 }
 local asked               -- when and for whose hook unhooking was first pressed
 
 -- live = { car, hookCar: handles; dist, speed: of the ends; pulling; ... }
@@ -65,7 +68,17 @@ local function onCar(car, at)
 end
 
 local function hand(p)
-    return ENTITY.GetOffsetFromEntityInWorldCoords(p, v3(0.2, 0.45, 0.0))
+    return PED.GetPedBoneCoords(p, HAND, v3(PALM.x, PALM.y, PALM.z))
+end
+
+-- Takes away the game's ropes not in `shown`.
+local function clear(shown)
+    for owner, rope in pairs(ropes) do
+        if not shown[owner] then
+            ropes[owner] = nil
+            Ropes.delete(rope.id)
+        end
+    end
 end
 
 -- The page ------------------------------------------------------------------------------
@@ -219,6 +232,33 @@ local function pointsOf(car)
     return points[model]
 end
 
+-- Where the winch sits on `car`: on its bodywork, which `point`, worked out from
+-- the wheels, may miss. Rays from ahead of the car (or behind) back at it, at a
+-- few heights; the one that meets it first is at the bumper.
+local function bumper(car, point)
+    local ahead, best = point.y > 0 and 1 or -1, nil
+    local ok, why = pcall(function()
+        for step = -1, 6 do
+            local z = point.z + step * 0.1
+            local ray = SHAPETEST.StartExpensiveSynchronousShapeTestLosProbe(
+                onCar(car, v3(0, point.y + ahead * 1.5, z)), onCar(car, v3(0, 0, z)), CARS, ped(), 7)
+            local _, hit, pos, _, entity = SHAPETEST.GetShapeTestResult(ray, false)
+            if hit and entity == car then
+                local at = ENTITY.GetOffsetFromEntityGivenWorldCoords(car, pos)
+                if not best or at.y * ahead > best.y * ahead + 0.01 then
+                    best = { name = point.name, x = at.x, y = at.y, z = at.z }
+                end
+            end
+        end
+    end)
+    if not best then
+        Log.info("winch: no bumper found on the car, its winch is where the wheels say: " .. tostring(ok and "no ray met it" or why))
+        return point
+    end
+    Log.info(("winch: bumper at %.2f, %.2f, the wheels said %.2f, %.2f"):format(best.y, best.z, point.y, point.z))
+    return best
+end
+
 -- The nearest of the cars' points within `reach` of `from`, or nil.
 local function nearestPoint(cars, from, reach, wanted)
     local best
@@ -300,6 +340,7 @@ local function takeHook()
     if not car then
         return say("Stand at the front or rear of your car to take its winch hook.")
     end
+    point = bumper(car, point)
     local w = {
         car = refOf(car), at = v3(point.x, point.y, point.z), hook = { kind = "hand" },
         length = CONFIG.shortest, live = { car = car },
@@ -465,18 +506,35 @@ if CONFIG.testing then
             say(("Pull set to %.0f."):format(power))
         end,
     }
+    Commands.register {
+        name = "winchrope",
+        help = "Test: the look of the ropes you see: rope, wire or thin, and its thickness in mm",
+        params = { { name = "kind", type = "string" }, { name = "mm", type = "number", optional = true } },
+        run = function(_, args)
+            local kinds = { rope = true, wire = true, thin = true }
+            if not kinds[args.kind] then
+                return say("The kinds are rope, wire and thin.")
+            end
+            look.kind = args.kind
+            look.thickness = args.mm and math.max(2, math.min(200, args.mm)) / 1000 or nil
+            clear({}) -- hung again with the new look
+            say(("Rope: %s, %s."):format(args.kind, args.mm and args.mm .. " mm" or "its own thickness"))
+        end,
+    }
 end
 
 -- Each frame -------------------------------------------------------------------------------
 
-local function push(car, at, from, to, dv)
+-- The native adds the offset to the car's position as it is: it is along the
+-- world's axes, whatever the car's heading and the native's flags.
+local function push(car, from, to, dv)
     local d = apart(from, to)
     if d < 0.05 then
         return
     end
-    local k = dv / d
+    local k, middle = dv / d, where(car)
     ENTITY.ApplyForceToEntity(car, IMPULSE, v3((to.x - from.x) * k, (to.y - from.y) * k, (to.z - from.z) * k),
-        v3(at.x, at.y, at.z), 0, false, true, true, false, true)
+        v3(from.x - middle.x, from.y - middle.y, from.z - middle.z), 0, false, true, true, false, true)
 end
 
 -- Pulls one winch's cars together, those this game runs.
@@ -521,12 +579,12 @@ local function pull(owner, w, a, b, dt, now)
     local pushed = {}
     if runs(live.car, owner) then
         PHYSICS.ActivatePhysics(live.car)
-        push(live.car, w.at, a, b, acc * dt * Rope.share(mass, other))
+        push(live.car, a, b, acc * dt * Rope.share(mass, other))
         pushed[1] = "winch car"
     end
     if hooked and runs(hooked, owner) then
         PHYSICS.ActivatePhysics(hooked)
-        push(hooked, w.hook.at, b, a, acc * dt * Rope.share(other, mass))
+        push(hooked, b, a, acc * dt * Rope.share(other, mass))
         pushed[#pushed + 1] = "hooked car"
     end
     if CONFIG.testing and #pushed > 0 and now - (live.logged or -1000) >= 1000 then
@@ -547,7 +605,7 @@ local function hang(owner, w, a, b)
     elseif hook.kind == "car" then
         to = { entity = live.hookCar, offset = v3(hook.at.x, hook.at.y, hook.at.z) }
     else
-        to = { entity = ped(), bone = HAND }
+        to = { entity = ped(), bone = HAND, offset = v3(PALM.x, PALM.y, PALM.z) }
     end
     local key = ("%s %s %s %.3f %.3f %.3f"):format(hook.kind, live.car, to.entity or 0,
         (to.offset or to).x or 0, (to.offset or to).y or 0, (to.offset or to).z or 0)
@@ -561,7 +619,7 @@ local function hang(owner, w, a, b)
         rope, ropes[owner] = nil, nil
     end
     if not rope then
-        local ok, id = pcall(Ropes.create, { entity = live.car, offset = v3(w.at.x, w.at.y, w.at.z) }, to, length, 200)
+        local ok, id = pcall(Ropes.create, { entity = live.car, offset = v3(w.at.x, w.at.y, w.at.z) }, to, length, look)
         if not ok then
             realRopes = false
             Log.warn("winch: drawing ropes, the game made none: " .. tostring(id))
@@ -573,16 +631,6 @@ local function hang(owner, w, a, b)
         rope.length = length
     end
     return true
-end
-
--- Takes away the game's ropes not in `shown`.
-local function clear(shown)
-    for owner, rope in pairs(ropes) do
-        if not shown[owner] then
-            ropes[owner] = nil
-            Ropes.delete(rope.id)
-        end
-    end
 end
 
 -- A rope as points on the screen, in runs broken where it is out of view:

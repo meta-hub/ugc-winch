@@ -4,6 +4,8 @@ CONFIG = {
     inKey = "PAGEUP",      -- reel in while held
     outKey = "PAGEDOWN",   -- let rope out while held
 
+    ropeKind = "wire",     -- "wire", "rope" or "thin"
+    ropeThickness = 0.016, -- metres; nil for the kind's own
     longest = 40,          -- metres of rope
     shortest = 1.5,
     reelIn = 0.8,          -- metres a second

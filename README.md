@@ -21,7 +21,8 @@ stronger winch, and between two cars the lighter one moves first.
 
 `config.lua` has the keys, the rope and the strength. With `testing = true` the
 pull is logged once a second and `/winchpower 1-60` changes how hard your own
-game pulls; turn it off on a public server.
+game pulls, and `/winchrope wire 16` the kind (wire, rope, thin) and
+thickness in mm of the ropes you see; turn it off on a public server.
 
 **How it works.** The mod works out the pull and pushes the cars itself. Each
 player's game pushes only the cars it runs, so both cars move for everyone
@@ -40,8 +41,8 @@ over the game draws the rope.
 - Another player's hook shows a rope only once it is hooked, not while they
   carry it.
 - A hook on a loose object stays where it was put when the object moves.
-- Winches sit at a car's front and rear as worked out from its wheels.
-  Vehicles without the usual wheels (bikes, boats) get an ordinary car's.
+- Cars have no bone for a winch, so the rope starts on the bodywork, at the
+  middle of the bumper. There is no winch to see on the car.
 
 `lua tests/server.lua .` and `lua tests/client.lua .` test both halves against
 a fake game (any Lua 5.4).
