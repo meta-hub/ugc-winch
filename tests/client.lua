@@ -333,7 +333,7 @@ local at = only(a).to.offset
 check(only(a).to.entity == 31 and math.abs(at.x - 0.37) < 1e-6 and math.abs(at.y + 1.9) < 1e-6 and math.abs(at.z - 0.42) < 1e-6,
     "hooked at the very spot")
 at = only(b).to.offset
-check(only(b).from.entity == 30 and math.abs(at.x - 0.37) < 1e-6 and #b.frame.ropes == 0, "their game hangs the same rope")
+check(only(b).from.entity == 30 and math.abs(at.x - 0.37) < 1e-6 and not b.frame, "their game hangs the same rope")
 local made, len = a.made, only(a).length
 a.held = "winchin"
 a.commands.winchin()
