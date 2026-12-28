@@ -16,6 +16,8 @@ CONFIG = {
     rebound = 1.0,         -- m/s faster than the motor at which it stops pulling
     snap = 3.0,            -- the rope snaps when stretched this far ...
     snapAfter = 1000,      -- ... for this long, ms
+    snapOthers = 8.0,      -- the same with another player's car on the hook,
+    snapOthersAfter = 3000, -- which answers the pull a moment late
 
     winchReach = 1.0,      -- how near a car's bumper the hook can be taken, metres
     aimReach = 3.5,        -- how far from the player the hook can be put where they look

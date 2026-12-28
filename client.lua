@@ -163,6 +163,11 @@ local function runs(car, owner)
     if Vehicles.driver(car) then
         return false
     end
+    -- The client knows. Going by who drove it last, a car that had been handed
+    -- on, or made anew here, was pushed by nobody.
+    if Vehicles.runs then
+        return Vehicles.runs(car)
+    end
     return ours[car] == true or (owner == me and not theirs[car])
 end
 
@@ -338,7 +343,21 @@ local function tell(w)
     Net.toServer("winch:set", { car = w.car, at = w.at, hook = hook, length = w.length })
 end
 
+-- What this game last saw of a winch's pull, for the server's log: whoever
+-- runs the car on the hook has the half of it the owner can't see.
+local function report(owner, w)
+    local s = w.live.last
+    if s then
+        Net.toServer("winch:report", owner, s.apart, w.length, s.speed, s.pull, s.pushed)
+        Log.info(("winch: before it snapped: ends %.1f m apart, rope %.1f m, parting %.1f m/s, pull %.1f, pushed here: %s"):format(
+            s.apart, w.length, s.speed, s.pull, s.pushed))
+    end
+end
+
 local function off(owner, why)
+    if why == "snapped" then
+        report(owner, winches[owner])
+    end
     if owner == me then
         motor, typed = 0, nil
     end
@@ -750,12 +769,15 @@ local function pull(owner, w, a, b, dt, now)
     local acc = Rope.pull(stretch, live.speed or 0, live.now or 0, strongest)
     live.load = acc / strongest
     if owner == me then
-        live.over = stretch > CONFIG.snap and (live.over or now) or nil
-        if live.over and now - live.over > CONFIG.snapAfter then
+        -- A car another game runs answers late, and is seen where it was.
+        local far = hooked ~= nil and not runs(hooked, owner)
+        live.over = stretch > (far and CONFIG.snapOthers or CONFIG.snap) and (live.over or now) or nil
+        if live.over and now - live.over > (far and CONFIG.snapOthersAfter or CONFIG.snapAfter) then
             off(me, "snapped")
             return say("The rope snapped.")
         end
     end
+    live.last = { apart = d, speed = live.speed or 0, pull = acc, pushed = "nothing" }
     if acc <= 0 or dt <= 0 then
         return
     end
@@ -770,6 +792,7 @@ local function pull(owner, w, a, b, dt, now)
         push(hooked, b, a, acc * dt * Rope.share(other, mass))
         pushed[#pushed + 1] = "hooked car"
     end
+    live.last.pushed = #pushed > 0 and table.concat(pushed, " and ") or "nothing"
     if CONFIG.testing and #pushed > 0 and now - (live.logged or -1000) >= 1000 then
         live.logged = now
         Log.info(("winch: pulling %s: rope %.2f m, ends %.2f m apart, parting %.2f m/s, pull %.1f, masses %.0f and %s"):format(
@@ -939,6 +962,9 @@ Events.on("winch:gone", function(_, owner, why)
         say("Someone let your hook go.")
         winches[me] = nil
     elseif owner ~= me then
+        if why == "snapped" and winches[owner] then
+            report(owner, winches[owner])
+        end
         winches[owner] = nil
     end
 end)

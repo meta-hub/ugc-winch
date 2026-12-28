@@ -160,7 +160,7 @@ local function boot(id, noPrompts)
             env.CONFIG.testing = TESTING
         end
     end
-    g.CONFIG = env.CONFIG
+    g.CONFIG, g.env = env.CONFIG, env
     g.wake = 0
     games[id] = g
     return g
@@ -177,7 +177,7 @@ do
         },
         Events = { on = function(n, f) server.handlers[n] = f end },
         Players = { position = function(p) return games[p].ped end },
-        Log = { warn = function(t) error(t) end },
+        Log = { warn = function(t) error(t) end, info = function(t) server.said = t end },
     }, { __index = _G })
     for _, f in ipairs({ "config", "rope", "server" }) do assert(loadfile(dir .. "/" .. f .. ".lua", "t", env))() end
 end
@@ -400,6 +400,13 @@ his.driver, b.seat = nil, nil
 his.pushedBy, mine.pushedBy = {}, {}
 run(4000)
 check(his.pushedBy[2] and not his.pushedBy[1], "their car left empty is still pulled by their game")
+-- Handed on: the client says who has it now, whoever drove it last.
+a.env.Vehicles.runs = function(c) return c == 21 end
+b.env.Vehicles.runs = function() return false end
+his.pushedBy = {}
+run(1000)
+check(his.pushedBy[1] and not his.pushedBy[2], "and once it is handed on, by the game that has it")
+a.env.Vehicles.runs, b.env.Vehicles.runs = nil, nil
 a.down = nil
 walk(b, his.pos.x, his.pos.y - 2)
 run(500)
@@ -417,8 +424,11 @@ run(500)
 mine.pos.y = mine.pos.y - 30
 mine.v.y, mine.grip = 0, 1e9
 his.grip = 1e9
+run(2000)
+check(a.said[#a.said] ~= "The rope snapped.", "their car answers late: more patience with it")
 run(2500)
 check(a.said[#a.said] == "The rope snapped.", "stretched too far for too long, it snaps")
+check(server.said:find("player 1's snapped") ~= nil, "and the server's log says what was seen")
 mine.grip, his.grip = nil, nil
 walk(a, 0, mine.pos.y + 3)
 run(1000)

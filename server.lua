@@ -91,6 +91,17 @@ Events.on("winch:length", function(ctx, n)
     end
 end)
 
+-- What a game saw of a winch that snapped, for whoever reads the server's log.
+local PUSHED = { ["nothing"] = true, ["winch car"] = true, ["hooked car"] = true, ["winch car and hooked car"] = true }
+
+Net.expose("winch:report", { args = { "integer", "number", "number", "number", "number", "string" }, rate = "2/s" })
+Events.on("winch:report", function(ctx, owner, apart, length, speed, pull, pushed)
+    if PUSHED[pushed] then
+        Log.info(("winch: player %d's snapped; player %d's game saw the ends %.1f m apart on %.1f m of rope, parting at %.1f m/s, pull %.1f, and pushed %s"):format(
+            owner, ctx.source, apart, length, speed, pull, pushed))
+    end
+end)
+
 -- An owner puts their own away, or anyone near lets someone's hook go: the
 -- one being towed may want out.
 Net.expose("winch:off", { args = { "integer", "string?" }, rate = "5/s" })

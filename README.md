@@ -19,7 +19,8 @@ unhooks, and `/winchin` and `/winchout` run until
 typed again.
 
 `/winchoff` puts your winch away. A player has one winch at a time. The rope
-is at most 40 m; stretched too far for a second, it snaps. A heavier car has a
+is at most 40 m; stretched 3 m for a second, it snaps (8 m for three with
+another player's car on the hook, which answers late). A heavier car has a
 stronger winch, and between two cars the lighter one moves first.
 
 `config.lua` has the rope and the strength. With `testing = true` the
@@ -34,9 +35,12 @@ through the normal sync.
 The rope you see is the game's own. It is kept just long enough to reach, so
 it hangs and swings but doesn't pull. Each player's game hangs its own.
 
-**Needs** player Beta 0.1.62 or newer (`Ropes` and `Prompts`).
+**Needs** player Beta 0.1.62 or newer (`Ropes` and `Prompts`); between two
+players' cars, 0.1.65 (`Vehicles.runs`).
 
-It works in the game for one player. Two players haven't tried it together yet.
+It works in the game for one player. Between two
+players' cars it is still being tested; when a rope snaps, the server's log
+says what each player's game saw.
 
 The winch some trucks have at the rear is the game's own. The mod leaves it alone.
 
