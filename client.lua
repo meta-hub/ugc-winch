@@ -238,6 +238,20 @@ local function pointsOf(car)
     return points[model]
 end
 
+-- Whether a model stands on two wheels: a bike's are on the left ones' bones and
+-- it has no right ones; a quad has all four. By its bones, so that add-on bikes
+-- count too.
+local bikes = {}          -- model -> true or false
+
+local function twoWheeled(car)
+    local model = ENTITY.GetEntityModel(car)
+    if bikes[model] == nil then
+        bikes[model] = (bone(car, "wheel_lf") or bone(car, "wheel_lr")) ~= nil
+            and not bone(car, "wheel_rf") and not bone(car, "wheel_rr")
+    end
+    return bikes[model]
+end
+
 -- Where the winch sits on `car`: on its bodywork, which `point`, worked out from
 -- the wheels, may miss. Rays from ahead of the car (or behind) back at it, at a
 -- few heights; the one that meets it first is at the bumper.
@@ -373,10 +387,10 @@ local function seatedIn()
     end
 end
 
--- The winch nearest to where the player stands, of the cars `wanted`.
+-- The winch nearest to where the player stands, of the cars `wanted`. Bikes have none.
 local function winchHere(cars, wanted)
     return nearestBumper(cars, where(ped()), CONFIG.winchReach, function(c)
-        return not Vehicles.driver(c) and wanted(c)
+        return not Vehicles.driver(c) and not twoWheeled(c) and wanted(c)
     end)
 end
 

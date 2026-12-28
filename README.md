@@ -1,6 +1,7 @@
 # Winch
 
 A mod for gta6-ugc-mp servers: every car has a winch at its front and rear.
+Motorbikes and bicycles have none, but a hook can be put on one. Quads have one.
 Hook it to a tree or to another car, and reel the rope in or out.
 
 The keys are the game's own prompts. On a controller E is the D-pad's right, R is B.

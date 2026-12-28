@@ -20,8 +20,9 @@ local function boot(id, noPrompts)
         return o
     end
     local function add(a, b) return { x = a.x + b.x, y = a.y + b.y, z = a.z + b.z } end
-    local bones = { wheel_lf = { x = -0.8, y = 1.4, z = -0.3 }, wheel_lr = { x = -0.8, y = -1.4, z = -0.3 } }
-    local function joaat(n) return ({ wheel_lf = 1, wheel_lr = 2, INPUT_CONTEXT = E, INPUT_SCRIPT_PAD_RIGHT = 103 })[n] or 0xFFFFFF00 end
+    local bones = { wheel_lf = { x = -0.8, y = 1.4, z = -0.3 }, wheel_lr = { x = -0.8, y = -1.4, z = -0.3 },
+        wheel_rf = { x = 0.8, y = 1.4, z = -0.3 } }
+    local function joaat(n) return ({ wheel_lf = 1, wheel_lr = 2, wheel_rf = 3, INPUT_CONTEXT = E, INPUT_SCRIPT_PAD_RIGHT = 103 })[n] or 0xFFFFFF00 end
     local env = setmetatable({}, { __index = _G })
     env.PLAYER = { PlayerPedId = function() return PED end }
     env.PED = {
@@ -43,8 +44,8 @@ local function boot(id, noPrompts)
         GetEntityModel = function(e) return cars[e].model end,
         GetOffsetFromEntityInWorldCoords = function(e, o) return add(pos(e), turned(e, o)) end,
         GetOffsetFromEntityGivenWorldCoords = function(e, p) local q = pos(e); return { x = p.x - q.x, y = p.y - q.y, z = p.z - q.z } end,
-        GetEntityBoneIndexByName = function(_, h) assert(h >= -2 ^ 31 and h < 2 ^ 31); return (h == 1 or h == 2) and h or -1 end,
-        GetWorldPositionOfEntityBone = function(e, i) return add(pos(e), i == 1 and bones.wheel_lf or bones.wheel_lr) end,
+        GetEntityBoneIndexByName = function(e, h) assert(h >= -2 ^ 31 and h < 2 ^ 31); return (h == 1 or h == 2 or h == 3 and not cars[e].bike) and h or -1 end,
+        GetWorldPositionOfEntityBone = function(e, i) return add(pos(e), ({ bones.wheel_lf, bones.wheel_lr, bones.wheel_rf })[i]) end,
         N_0xA558E927B96DD88C = function(e) return cars[e].mass end,
         ApplyForceToEntity = function(e, kind, f, off, bone, localForce, localOff, byMass, a, b)
             assert(kind == 1 and bone == 0 and localForce == false and localOff == true and byMass == true)
@@ -266,6 +267,25 @@ walk(a, 0, 11.9)
 run(1000)
 check(a.says() == "Winch", "another car's winch is offered")
 cars[11] = nil
+local bike = add(12, 0, 9)
+bike.bike = true
+run(1000)
+check(count(a.prompts) == 0, "a motorbike has no winch")
+a.commands.winch()
+run(100)
+check(count(a.ropes) == 0 and a.said[#a.said]:find("Stand at"), "nor when typed")
+walk(a, 0, 3)
+run(1000)
+tap(a)
+walk(a, 0, 6)
+a.look = { pos = { x = 0, y = 7, z = 0.4 }, car = 12 }
+run(100)
+tap(a)
+check(a.says():find("Pull"), "but a car's hook goes on one")
+a.look = nil
+a.commands.winchoff()
+cars[12] = nil
+walk(a, 0, 11.9)
 run(1000)
 check(count(a.prompts) == 0, "a car the game takes away is forgotten")
 walk(a, 0, 3)
